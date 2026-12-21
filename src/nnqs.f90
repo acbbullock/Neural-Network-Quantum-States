@@ -282,11 +282,18 @@ module nnqs
     allocate(self%w(m,n), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
+    !! Random weights set the hidden units apart. If they start alike, they get the same steps, act as one unit, and
+    !! training stops at the best product state, which is too ordered.
     do j = 1, n
       do i = 1, m
-        self%w(i,j) = cmplx( gauss(mu=0.01_rk, sig=1e-4_rk), gauss(mu=-0.005_rk, sig=1e-5_rk), kind=rk )
+        self%w(i,j) = cmplx( gauss(mu=0.0_rk, sig=0.01_rk), gauss(mu=0.0_rk, sig=0.01_rk), kind=rk )
       end do
     end do
+
+    !! These biases center each s_j about 1/2: up to a constant, ln ψ(s) = Σ_i ln cosh(Σ_j w_ij (s_j - 1/2)/2) plus a
+    !! phase, so the initial state favors neither spin direction.
+    self%a(:) = -0.5_rk*sum(self%w%re, dim=1)
+    self%b(:) = -0.5_rk*conjg(sum(self%w, dim=2))
 
     self%initialized = .true.
   end subroutine init
@@ -420,8 +427,8 @@ module nnqs
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
     !! Flipping every other spin maps the chain with J < 0 onto the chain with |J|, so the network always learns
-    !! the ferromagnetic ground state, which its initial weights favour, and get_correlations staggers the
-    !! correlations back for J < 0. Rotating every spin about z likewise changes the sign of B.
+    !! the ferromagnetic ground state, and get_correlations staggers the correlations back for J < 0. Rotating
+    !! every spin about z likewise changes the sign of B.
     J_str = abs(ising_params(1)); B_str = abs(ising_params(2))           !! Set coupling strength and field strength
     e_coupling = 0.0_rk; e_transverse = (0.0_rk,0.0_rk)                                                !! Initialize
 

@@ -40,7 +40,7 @@ fpm run --profile release -- 64 16 0.5 0.1
 ```
 
 The last line trains a chain of 64 spins with 16 hidden units, $J =
-0.5$ and $B = 0.1$ in about a minute on one core. It ends within 0.01%
+0.5$ and $B = 0.1$ in about a minute on one core. It ends within 0.02%
 of the exact energy, $-31.831$, and writes its energies to `data/energies_F.csv`,
 replacing the committed file (`git restore data` puts it back).
 [Building with fpm](#building-with-fpm) explains how to run on many
@@ -627,12 +627,18 @@ The output data consists of energies and spin correlations, which will
 be written to separate `csv` files in the `/data` folder upon successful
 execution.
 
-Note: with `init`, the biases are initialized to zero prior to training.
-The real part of each weight is drawn from a Gaussian distribution with
-mean $0.01$ and standard deviation $10^{-4}$, and the imaginary part
-from one with mean $-0.005$ and standard deviation $10^{-5}$, using a
-routine adapted from
+Note: with `init`, the real and imaginary parts of each weight are drawn
+from a Gaussian distribution with mean $0$ and standard deviation
+$0.01$, using a routine adapted from
 [ROOT](https://root.cern.ch/doc/master/TRandom_8cxx_source.html#l00274).
+The biases are set to $a_j = -\frac{1}{2} \sum_i \text{Re}\, w_{ij}$ and
+$b_i^\* = -\frac{1}{2} \sum_j w_{ij}$, so that the initial state favors
+neither spin direction. The random weights matter: hidden units that
+start out alike receive the same updates and act as a single unit, and
+training then stops at the best product state, in which every spin is
+tilted on its own. In the disordered phase, use about as many hidden
+units as spins, since the correlations between neighboring spins need
+them.
 
 ## Building with fpm
 
