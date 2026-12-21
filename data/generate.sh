@@ -12,7 +12,8 @@
 #   - a ferromagnetic chain (1000 spins, J = 0.5, B = 0.1): energies_F.csv, correlations_F.csv.gz
 #   - a sweep of the field B from 0.05 to 0.95 on a ferromagnetic chain of 64 spins with J = 0.5, which crosses the
 #     quantum critical point at B = J: field_sweep/energies_B*.csv, and field_sweep/correlations.csv with each
-#     site's correlation with the middle spin, averaged over the last 100 epochs
+#     site's correlation with the middle spin, averaged over the last 100 epochs. It uses 64 hidden units, as many as
+#     spins, because with fewer the errors beyond B = J are several times larger
 # The two long chains take a few hours. Their logs are collected in optimization_results.log.
 set -euo pipefail
 
@@ -34,7 +35,7 @@ run "$work/F" 1000 64 0.5 0.1 &
 
 fields=$(seq -f '%.2f' 0.05 0.05 0.95)
 export -f run; export prog work
-printf '%s\n' $fields | xargs -P "$jobs" -I{} bash -c 'run "$work/sweep/B{}" 64 16 0.5 {}'
+printf '%s\n' $fields | xargs -P "$jobs" -I{} bash -c 'run "$work/sweep/B{}" 64 64 0.5 {}'
 wait
 
 cp "$work"/A/data/energies_A.csv "$work"/F/data/energies_F.csv "$data"/
