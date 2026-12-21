@@ -1,0 +1,4 @@
+critfull_cen 'SIG=0.01' limfsr 64 64 0.5 0.5 500 256 1 0.05
+critfull_old 'SIG=0' limfsr 64 64 0.5 0.5 500 256 1 0.05
+critfull_cen 'SIG=0.01' limfsr 64 64 0.5 0.5 500 256 2 0.05
+critfull_old 'SIG=0' limfsr 64 64 0.5 0.5 500 256 2 0.05
