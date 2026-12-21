@@ -23,9 +23,8 @@ Figure 1: Training the network on two chains in a weak transverse field
 $B = 0.1$: 1024 spins with $J = -0.5$ and 1000 spins with $J = 0.5$,
 each with 64 hidden units and 256 samples per epoch on each of four
 images. The chain maps to free fermions, so its exact ground-state
-energy is known, and both networks end within 0.003% of it. The
-antiferromagnet stays near 0.7% for its first 200 epochs before it
-converges.
+energy is known, and both networks end within 0.003% of it, after about
+400 epochs.
 
 ## Quick start
 
