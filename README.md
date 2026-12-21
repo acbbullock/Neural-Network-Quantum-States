@@ -582,16 +582,28 @@ to the fact that the logarithmic derivatives $O_{a_j}(s,a,b,w) = s_j$
 are real for all $j \in [1,n]$ such that the imaginary component will
 remain zero over the course of learning. Each epoch takes the plain
 stochastic reconfiguration step $\delta\alpha = -\delta\tau
-S^{-1}(\alpha) F(\alpha)$ with $\delta\tau = 0.01$ and no momentum or
-adaptive step size. The step uses a block-diagonal approximation of
+S^{-1}(\alpha) F(\alpha)$ with no momentum, where $\delta\tau = 0.01$
+unless the step is limited as described below. The step uses a block-diagonal approximation of
 $S(\alpha)$ rather than the full matrix derived above: one block for
 the visible biases $a$, one for the hidden biases $b$, and one $m
 \times m$ block for the weights $w_{ij}$ of each visible unit $j$, so
 the correlations between blocks are neglected. Since $a$ is real, its
 block uses the real parts of $S$ and $F$. A shift of $10^{-3}$ is added
 to the diagonal of each block, which is then solved with LAPACK's
-packed positive-definite solver. The following is a dependency tree for
-the type-bound procedures:
+packed positive-definite solver.
+
+Since the blocks are solved separately, blocks that change the
+wave-function in similar ways each correct the same error, and together
+they can step up to about $n$ times too far. In the ordered phase the
+long early steps align the chain, and training then settles. In the
+disordered phase, $|B| \geq |J|$, they make it diverge. There, the program
+shortens $\delta\tau$ whenever the change of $\ln \psi(s)$ in one step,
+$\delta\tau \sum_l O_l(s,\alpha) [S^{-1}(\alpha) F(\alpha)]_l$, would have
+a standard deviation over the samples above $0.05 \sqrt{n}$. With the full
+matrix $S(\alpha)$, that standard deviation is the distance between the
+states before and after the step.
+
+The following is a dependency tree for the type-bound procedures:
 
 ```text
 RestrictedBoltzmannMachine

@@ -93,7 +93,7 @@ module nnqs
     complex(rk), allocatable, dimension(:)   :: e_loc                                              !! Local energies
     real(rk),    allocatable, dimension(:)   :: corrs                                        !! Sample correlations
     real(rk),    allocatable, dimension(:,:) :: energies, correlations             !! Energy and correlation storage
-    real(rk) :: energy, sqerr, stderr, tau, acc                                               !! Recording variables
+    real(rk) :: energy, sqerr, stderr, tau, dtau, acc                                          !! Recording variables
 
     real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
     complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
@@ -177,6 +177,8 @@ module nnqs
     end if
     call sync_with_first()                                                    !! Other images wait for image 1
 
+    tau = 0.0_rk                                                                           !! Start of imaginary time
+
     learning: do epoch = 1, max_epochs                                                             !! Begin learning
       !! Average the parameters across images, so that every image samples the same ψ. Each image then takes
       !! its own step from its own samples, and the next average combines those steps.
@@ -199,8 +201,6 @@ module nnqs
         correlations(:,epoch) = corrs                                          !! Record correlations to storage
 
         !! Write progress report ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        tau = (epoch-1)*0.01_rk                                                            !! Get imaginary time
-
         logmsg = '    Epoch '//str(epoch)//': E[ψ(α(τ='//str(tau, fmt='f', decimals=3)//'))] = '// &
              str(energy, fmt='f', decimals=3)//' ± '//str(stderr, fmt='f', decimals=3)
 
@@ -217,11 +217,13 @@ module nnqs
 
       e_loc = e_loc - sum(e_loc)/num_samples                                          !! Center the local energies
 
-      call self%propagate(e_loc=e_loc, samples=samples, &                                     !! Update parameters
+      call self%propagate(ising_params=ising_params, e_loc=e_loc, samples=samples, &          !! Update parameters
                 O_a=O_a, O_b=O_b, O_w=O_w, &
                 F_a=F_a, F_b=F_b, F_w=F_w, &
                 S_a=S_a, S_b=S_b, S_w=S_w, &
-                x_a=x_a, x_b=x_b, x_w=x_w)
+                x_a=x_a, x_b=x_b, x_w=x_w, &
+                dtau=dtau)
+      call sum_images(dtau); tau = tau + dtau/image_count()          !! Images average their steps, so also their times
     end do learning
 
     if ( my_image() == 1 ) then                                                !! Do finalization and I/O on image 1
@@ -446,15 +448,23 @@ module nnqs
     energy = e_coupling + e_transverse              !! Local energy is sum of coupling and transverse field energies
   end subroutine ising_energy
 
-  pure recursive subroutine propagate(self, e_loc, samples, O_a, O_b, O_w, F_a, F_b, F_w, S_a, S_b, S_w, &
-                      x_a, x_b, x_w)
+  pure recursive subroutine propagate(self, ising_params, e_loc, samples, O_a, O_b, O_w, F_a, F_b, F_w, S_a, S_b, S_w, &
+                      x_a, x_b, x_w, dtau)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for updating parameters according to stochastic optimization update rule
     !!
     !! Each parameter block takes the step -δτ S^{-1} F of stochastic reconfiguration. ψ depends on conjg(b), so
     !! F_b is the derivative of the energy with respect to b and the step for b is conjugated.
+    !!
+    !! The blocks are solved separately, so where their parameters change ψ in similar ways, each block corrects the
+    !! same error, and the combined step can be up to about n times too long. In the ordered phase that is harmless: the
+    !! long early steps align the chain, and the shift δ holds the steps back once the spins hardly fluctuate. In the
+    !! disordered phase, |B| >= |J|, it makes training diverge, so there the time step is shortened whenever ln ψ would
+    !! change by more than max_change, as the standard deviation over the samples. That is δτ sqrt(x^† S x) with the
+    !! full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change per spin.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
+    real(rk),    contiguous, dimension(:),     intent(in)    :: ising_params                     !! Ising parameters
     complex(rk), contiguous, dimension(:),     intent(in)    :: e_loc                     !! Centered local energies
     integer(ik), contiguous, dimension(:,:),   intent(in)    :: samples                            !! Network inputs
     real(rk),    contiguous, dimension(:,:),   intent(inout) :: O_a                         !! Log derivatives for a
@@ -464,7 +474,10 @@ module nnqs
     complex(rk), contiguous, dimension(:),     intent(inout) :: F_b, S_b, x_b    !! Forces, SR matrix, solutions arr
     complex(rk), contiguous, dimension(:,:),   intent(inout) :: F_w, S_w, x_w    !! Forces, SR matrix, solutions arr
 
-    real(rk) :: covar_norm, delta, dtau                                !! Normalization, regularization, time step
+    real(rk),                                  intent(out)   :: dtau                   !! Time step that was taken
+
+    complex(rk) :: log_change(size(samples, dim=1))              !! Change of ln ψ(s^k) per unit time, for each sample
+    real(rk)    :: covar_norm, delta, max_change, change     !! Normalization, regularization, limit and size of step
     integer  :: n, m, num_samples, i, ii, j, jj, ind                                      !! Size and loop variables
 
     n = self%v_units                                                                          !! Get number of spins
@@ -474,7 +487,8 @@ module nnqs
     covar_norm  = 1.0_rk/(num_samples - 1)                                    !! Set sample covariance normalization
 
     delta   = 1e-3_rk                                                                !! Set regularization parameter
-    dtau    = 0.01_rk                                                                                   !! Time step
+    dtau    = 0.01_rk                                                                            !! Longest time step
+    max_change = 0.05_rk*sqrt(real(n, kind=rk))                                 !! Largest change of ln ψ in one step
 
     !! Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     O_a(:,:) = real(samples, kind=rk)                                         !! O_a(k,j) = 𝜕/𝜕a_j ln ψ(s^k) = s_j^k
@@ -489,7 +503,7 @@ module nnqs
     end do
     !! End Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    !! Propagate a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    !! Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     do concurrent (j = 1:n) shared(O_a, F_a, e_loc)
       O_a(:,j) = O_a(:,j) - sum(O_a(:,j))/num_samples                         !! Center each column about its mean
       F_a(j) = sum(O_a(:,j)*e_loc%re)*covar_norm                       !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
@@ -502,11 +516,9 @@ module nnqs
     end do
 
     call ppsvx(AP=S_a, b=F_a, x=x_a, uplo='L', fact='E')                   !! Stochastic reconfiguration x = S^{-1}F
+    !! End Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
-    !! End Propagate a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-    !! Propagate b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    !! Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     do concurrent (i = 1:m) shared(O_b, F_b, e_loc)
       O_b(:,i) = O_b(:,i) - sum(O_b(:,i))/num_samples                         !! Center each column about its mean
       F_b(i) = sum(conjg(O_b(:,i))*e_loc)*covar_norm                                     !! F(i) = ⟨Δ∂_{b_i}^† ΔH⟩
@@ -519,11 +531,9 @@ module nnqs
     end do
 
     call ppsvx(AP=S_b, b=F_b, x=x_b, uplo='L', fact='E')                   !! Stochastic reconfiguration x = S^{-1}F
+    !! End Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
-    !! End Propagate b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-    !! Propagate w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    !! Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     do concurrent (j = 1:n, i = 1:m) shared(O_w, F_w, e_loc)
       O_w(:,i,j) = O_w(:,i,j) - sum(O_w(:,i,j))/num_samples                   !! Center each column about its mean
       F_w(i,j) = sum(conjg(O_w(:,i,j))*e_loc)*covar_norm                            !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
@@ -538,9 +548,22 @@ module nnqs
     do j = 1, n
       call ppsvx(AP=S_w(:,j), b=F_w(:,j), x=x_w(:,j), uplo='L', fact='E')       !! Stochastic reconfig x = S^{-1}F
     end do
+    !! End Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+    !! Take the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    log_change(:) = matmul(O_a, x_a) + matmul(O_b, x_b)                     !! The centered O_a, O_b and O_w from above
+    do j = 1, n
+      log_change(:) = log_change + matmul(O_w(:,:,j), x_w(:,j))
+    end do
+    change = sqrt(sum(log_change%re**2 + log_change%im**2)*covar_norm)
+    if ( abs(ising_params(2)) >= abs(ising_params(1)) ) then                                   !! Disordered phase
+      if ( dtau*change > max_change ) dtau = max_change/change                                 !! Shorten a long step
+    end if
+
+    self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
+    self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
     self%w(:,:) = self%w - dtau*x_w                                                                !! Update weights
-    !! End Propagate w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    !! End Take the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   end subroutine propagate
 
   impure recursive subroutine random_sample(s)
