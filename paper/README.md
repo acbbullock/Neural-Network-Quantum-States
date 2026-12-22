@@ -29,8 +29,9 @@ The manuscript follows AJP's instructions (https://www.aapt.org/Publications/AJP
 - Superscript endnotes after punctuation. `ajp.bst` is REVTeX's `apsrev4-2.bst` with article titles in quotes and
   first and last pages. Entries with four or more authors list the first author and "others", which prints "et al.".
 - `anonymous.tex`, read by both documents, holds the review switch. `\anonymoustrue` (the default) leaves out the
-  author, affiliation and acknowledgments, and replaces the citation of the code, which names the authors, with
-  "Code reference anonymized for review." Set `\anonymousfalse` after conditional acceptance.
+  author, affiliation and acknowledgments, and replaces the citations of the code and data, which name the authors,
+  with "Code reference anonymized for review." and the same for the data. Set `\anonymousfalse` after conditional
+  acceptance.
 - AJP can't take BibTeX files for production: at that stage, paste the contents of `main.bbl` in place of the
   `\bibliographystyle` and `\bibliography` lines.
 

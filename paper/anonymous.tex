@@ -1,6 +1,7 @@
 % Shared by main.tex and supplementary.tex. AJP reviews anonymously: the first submission leaves out the author,
-% affiliation and acknowledgments, and the citation of the code, which names the authors. Set \anonymousfalse for
-% the version with them (after conditional acceptance).
+% affiliation and acknowledgments, and the citations of the code and data, which name the authors. Set
+% \anonymousfalse for the version with them (after conditional acceptance).
 \newif\ifanonymous
 \anonymoustrue
 \newcommand{\codecite}{\ifanonymous\cite{nnqs_code_anon}\else\cite{nnqs_code}\fi}
+\newcommand{\datacite}{\ifanonymous\cite{nnqs_data_anon}\else\cite{nnqs_data}\fi}
