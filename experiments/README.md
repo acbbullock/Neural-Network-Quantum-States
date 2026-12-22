@@ -164,14 +164,19 @@ builds at the time, which differ only in which settings existed and in compiler 
 $S$. All runs use $J = 0.5$, one image and single precision, with $\Delta\tau = 0.01$ unless a ninth number gives it.
 
 `results_01_to_03.txt` has the `RESULT` lines of the first three experiments, with the energy of the last epoch.
-`results_04_to_18.txt` has the rest, averaged over the last 64 epochs, next to the error of the product state. Many of
+`results_04_to_18.txt` and `results_19.txt` have the rest, averaged over the last 64 epochs, next to the error of the product state. Many of
 these runs are short tests of stability and are not converged.
 
 What they show:
 
 - **Start** (`01`, `02`, `04`). At $B = 0.8$ with 64 spins and 64 hidden units, the start of v2.0.0 ends 22% and 43% too
-  high after 500 epochs, and the centered random start 0.6% and 0.9%. With 16 hidden units the random start still
-  leaves 5%: they are too few for the correlations between neighbors.
+  high after 500 epochs without a step limit, and the centered random start (`SIG=0.1`) 0.6% and 0.9%. With 16 hidden
+  units the random start still leaves 5%: they are too few for the correlations between neighbors.
+- **Start against hidden units** (`19`). The controlled comparison: 64 spins at $B = 0.8$ with the step limit of v2.1.0,
+  1000 epochs and three seeds. With 16 hidden units, the start of v2.0.0 ends 6.3% to 6.8% too high and the random
+  start of v2.1.0 (`SIG=0.01`) 6.1% to 6.7%, both near the product state's 6.9%. With 32 they end at 4.3% to 4.8% and
+  1.8% to 3.1%, and with 64 at 0.9% to 2.3% and 0.41% to 0.42%. So too few hidden units are the main cause, and the
+  nearly uniform start is the second.
 - **Double-counting** (`06`). For 64 spins $\gamma$ is about 1/25 at $B = 0.95$, and in the ordered phase it gets as small
   as about $1/n$. The blocks each correct the same error, so the step is $1/\gamma$ times too long.
 - **Divergence** (`04`, `15`, `17`). With $\Delta\tau = 0.01$ and no limit, 128 spins diverge at $B = 0.8$ and $0.95$, and
