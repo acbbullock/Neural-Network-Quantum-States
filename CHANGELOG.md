@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.0] - 2026-12-21
 
 The network now learns the disordered phase of a 64-spin chain. For $B$ from $1.3J$ to $1.9J$, its energy ends 0.1% to
 0.5% above the exact value, against 3% to 5% before.
@@ -25,7 +25,8 @@ The network now learns the disordered phase of a 64-spin chain. For $B$ from $1.
 ### Known issues
 
 - Near the critical point, $B$ from $J$ to $1.2J$, the energy of the 64-spin chain is still 1% to 1.6% above the exact
-  value, and it can jump by a few percent from one epoch to the next.
+  value, and it can jump by a few percent from one epoch to the next
+  ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
 - Longer disordered chains train more slowly. With 128 spins, 128 hidden units and four images at $B = 1.6J$, the energy
   is 1.4% above the exact value after 1000 epochs and still falling.
 - The error bars don't account for the autocorrelation of the Markov chain, so they are too small.
@@ -84,5 +85,6 @@ An archival release of the project as it stood in March 2024, with the results s
 Intel's toolchain; the [release notes](https://github.com/acbbullock/Neural-Network-Quantum-States/releases/tag/v1.0.5)
 explain how to build it today.
 
+[2.1.0]: https://github.com/acbbullock/Neural-Network-Quantum-States/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/acbbullock/Neural-Network-Quantum-States/compare/v1.0.5...v2.0.0
 [1.0.5]: https://github.com/acbbullock/Neural-Network-Quantum-States/releases/tag/v1.0.5
