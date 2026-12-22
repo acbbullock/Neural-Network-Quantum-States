@@ -645,11 +645,11 @@ $0.01$, using a routine adapted from
 The biases are set to $a_j = -\frac{1}{2} \sum_i \text{Re}\, w_{ij}$ and
 $b_i^\* = -\frac{1}{2} \sum_j w_{ij}$, so that the initial state favors
 neither spin direction. The random weights matter: hidden units that
-start out alike receive the same updates and act as a single unit, and
-training then stops at the best product state, in which every spin is
-tilted on its own. In the disordered phase, use about as many hidden
-units as spins, since the correlations between neighboring spins need
-them.
+start out alike receive nearly the same updates, and training in the
+disordered phase then ends much further from the ground state. There,
+also use about as many hidden units as spins. With only a quarter as
+many, the energy stays close to that of the best product state, in which
+every spin is tilted on its own.
 
 ## Building with fpm
 

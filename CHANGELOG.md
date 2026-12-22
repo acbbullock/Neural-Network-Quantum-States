@@ -7,15 +7,17 @@ The network now learns the disordered phase of a 64-spin chain. For $B$ from $1.
 
 ### Fixed
 
-- The weights start as centered random numbers. They used to start nearly equal, so the hidden units got the same
-  updates and acted as one, and training stopped at the best product state, which stays ordered up to $B = 2J$
+- The weights start as centered random numbers. They used to start nearly equal, so the hidden units got nearly the same
+  updates. With 64 spins, 64 hidden units and one image at $B = 1.6J$, the random start ends 0.4% above the exact
+  energy, and the old one 0.9% to 2.3%
   ([#11](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/11)).
 - In the disordered phase, $|B| \geq |J|$, the time step is shortened when one step would change the wave function too
   much. With the block-diagonal $S$, training could diverge there.
 
 ### Changed
 
-- The field sweep in `data/field_sweep` uses 64 hidden units for its 64 spins instead of 16.
+- The field sweep in `data/field_sweep` uses 64 hidden units for its 64 spins instead of 16. With 16, the energy stays
+  close to that of the best product state, which stays ordered up to $B = 2J$, whichever way the weights start.
 - The field sweep figure also shows the best product state (mean field), the baseline a network has to beat.
 - The imaginary time in the training log adds up the time steps actually taken.
 - The data and figures are regenerated. The long chains end as close to the exact energy as before.
