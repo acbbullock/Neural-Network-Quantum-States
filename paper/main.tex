@@ -316,7 +316,7 @@ $F = X^\dagger e$.
 
 \emph{Regularization.} A sample estimate of $S$ has rank at most $N_s - 1$, so it is singular whenever there are more
 parameters than samples. $S$ is also nearly singular when parameters are redundant. We add a small diagonal shift,
-$S \to S + \epsilon\,\mathbb{1}$, which amounts to adding $\epsilon\|\dot\alpha\|^2$ to $D$ and penalizes large
+$S \to S + \epsilon I$, which amounts to adding $\epsilon\|\dot\alpha\|^2$ to $D$ and penalizes large
 steps.
 
 \emph{Cost.} The full $S$ has $N_p^2$ entries, where $N_p = n + m + nm$ is the number of parameters. For $n = 1024$
