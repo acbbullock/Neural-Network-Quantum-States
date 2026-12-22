@@ -4,11 +4,11 @@
 ##
 ##      Rscript paper/figures/make_figures.R
 ##
-##  The exact energies and correlations come from the functions in data_visualization.R.
+##  The exact energies and correlations and the best product state come from the functions in data_visualization.R.
 #######################################################################################################################
 
 src <- readLines('data_visualization.R')
-eval(parse(text=src[grep('^exact_energy', src):(grep('^themes', src) - 1)]))       ## exact_energy, exact_correlations
+eval(parse(text=src[grep('^exact_energy', src):(grep('^themes', src) - 1)]))    ## exact_*() and product_state()
 
 out <- function(name) file.path('paper', 'figures', name)
 last <- 128                                                       ## Epochs averaged for the final estimates
@@ -58,6 +58,8 @@ for (k in names(chains)) {
               sd(tail_e), median(tail(d$Error, last)), sd(tail_e)/median(tail(d$Error, last)),
               var_eloc, var_eloc/ch$n, var_eloc/e0^2,
               paste(sapply(c(1e-2, 1e-3, 1e-4), function(t) which((d$Energy - e0)/abs(e0) < t)[1]), collapse='/')))
+  cat(sprintf('     best product state: E = %.4f, relative error = %.2e\n', product_state(ch$n, abs(ch$J), abs(ch$B))$energy,
+              (product_state(ch$n, abs(ch$J), abs(ch$B))$energy - e0)/abs(e0)))
   chains[[k]]$rel <- (d$Energy - e0)/abs(e0)
   m <- as.matrix(read.csv(gzfile(ch$correlations), header=TRUE))
   chains[[k]]$net <- rowMeans(m[, (ncol(m) - last + 1):ncol(m)])
@@ -110,13 +112,21 @@ sweep$se <- sapply(fields, function(B) max(blocking(tail(read.csv(sprintf('data/
 sweep$rel <- (sweep$mean - sweep$e0)/abs(sweep$e0)
 sweep$order <- sapply(fields, function(B) mean(corr$correlation[corr$B == B][far]))
 sweep$exact_order <- sapply(fields, function(B) mean(exact_correlations(n, J, B, middle)[far]))
-cat('\nField sweep: n = 64, m = 16, J = 0.5, 4 images x 256 samples, dtau = 0.01, energies over the last', last, 'epochs\n')
-cat('  LaTeX rows: B & E0 & E & relative error & far-field order network & exact\n')
-for (i in seq_len(nrow(sweep))) with(sweep[i, ], cat(sprintf('  %.2f & $%.4f$ & $%.4f(%d)$ & %.2g & %.3f & %.3f \\\\\n',
-  B, e0, mean, round(se*1e4), 100*rel, order, exact_order)))
+sweep$product <- sapply(fields, function(B) (product_state(n, J, B)$energy - exact_energy(n, J, B))/abs(exact_energy(n, J, B)))
+cat('\nField sweep: n = 64, m = 64, J = 0.5, 4 images x 256 samples, dtau = 0.01, energies over the last', last, 'epochs\n')
+cat('  LaTeX rows: B & E0 & E & relative error (percent) & same for the product state & far-field order network & exact\n')
+for (i in seq_len(nrow(sweep))) with(sweep[i, ], cat(sprintf('  %.2f & $%.4f$ & $%.4f(%d)$ & %.2g & %.2g & %.3f & %.3f \\\\\n',
+  B, e0, mean, round(se*1e4), 100*rel, 100*product, order, exact_order)))
+cat('\nBest product state of the chains in the comparison of S (relative error in percent):\n')
+for (size in c(64, 256)) for (B in c(0.1, 0.5, 0.8, 0.95))
+  cat(sprintf('  n = %d, B = %.2f: %.2g\n', size, B,
+              100*(product_state(size, J, B)$energy - exact_energy(size, J, B))/abs(exact_energy(size, J, B))))
 
 grid_B <- seq(0.01, 0.99, by=0.01)
 exact_curve <- sapply(grid_B, function(B) mean(exact_correlations(n, J, B, middle)[far]))
+product <- lapply(grid_B, function(B) product_state(n, J, B))
+product_curve <- sapply(product, function(p) mean((p$z[middle]*p$z)[far]))
+product_rel <- mapply(function(p, B) (p$energy - exact_energy(n, J, B))/abs(exact_energy(n, J, B)), product, grid_B)
 
 open_pdf('field_sweep.pdf', width=3.4, height=3.9)                    ## Two panels stacked, one journal column wide
 layout(matrix(1:2, ncol=1))
@@ -128,9 +138,10 @@ axis(1, labels=FALSE, col=NA, col.ticks=ink); axis(2, at=seq(0, 1, 0.25), col=NA
 box(col=grey, lwd=0.6)
 abline(v=J, col=grey, lty=3)
 lines(grid_B, exact_curve, col=ink, lwd=1)
+lines(grid_B, product_curve, col=ink, lwd=1, lty=2)
 points(sweep$B, sweep$order, pch=19, cex=0.6, col=blue)
-legend('bottomleft', legend=c('Network', 'Exact'), col=c(blue, ink), pch=c(19, NA), lty=c(NA, 1), pt.cex=0.6,
-       bty='n', cex=0.85)
+legend('bottomleft', legend=c('Network', 'Exact', 'Product state'), col=c(blue, ink, ink), pch=c(19, NA, NA),
+       lty=c(NA, 1, 2), pt.cex=0.6, bty='n', cex=0.85)
 mtext('(a)', side=3, line=0.2, adj=0, font=2)
 par(mar=c(3.2, 3.6, 1.4, 0.6))
 lo <- 1e-6; hi <- 1e-1
@@ -140,6 +151,7 @@ log_axis(2, lo, hi)
 axis(1, col=NA, col.ticks=ink)
 box(col=grey, lwd=0.6)
 abline(v=J, col=grey, lty=3)
+lines(grid_B, ifelse(product_rel > lo, product_rel, NA), col=ink, lwd=1, lty=2)
 points(sweep$B, sweep$rel, pch=19, cex=0.6, col=blue)
 mtext('(b)', side=3, line=0.2, adj=0, font=2)
 dev.off()

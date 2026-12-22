@@ -36,11 +36,10 @@ The manuscript follows AJP's instructions (https://www.aapt.org/Publications/AJP
 
 ## Still to do before submission
 
-1. Length: AJP asks that a main article normally fit in 6 journal pages. In the `reprint` layout this one is seven
-   pages plus nine lines of references on an eighth, and about a quarter of page 7 is a gap left by REVTeX's
-   column balancing. Moved to `supplementary.tex`: the pseudocode, the settings table, the sampling and SR-step
-   details and the exact solution. Also done: references cut to 22, the field-sweep table dropped, Fig. 3 at column
-   width, Table II at four fields for n = 64, two suggested problems dropped, Secs. I–III and VIII tightened. The
-   rest is for the cover letter.
+1. Length: AJP asks that a main article normally fit in 6 journal pages. In the `reprint` layout this one is about
+   seven and a half. The comparison with the best product state and the section on the mean-field trap added about half
+   a page. Moved to `supplementary.tex`: the pseudocode, the settings table, the sampling and SR-step details and the
+   exact solution. Also done: references cut to 22, the field-sweep table dropped, Fig. 2 at column width, Table III
+   at four fields for n = 64, two suggested problems dropped, Secs. I–III tightened. The rest is for the cover letter.
 2. Before submitting: tell AJP about the AI assistance in the cover letter as well (the acknowledgments, hidden while
    `\anonymoustrue`, already say it), and check AIP Publishing's current AI policy.
