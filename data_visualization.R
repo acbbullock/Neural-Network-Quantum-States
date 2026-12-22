@@ -30,6 +30,19 @@ exact_correlations <- function(n, J, B, ref) {          ## Exact <sz_ref sz_j> o
   })
 }
 
+product_state <- function(n, J, B) {   ## Best product state (mean field): every spin tilted on its own, <sz_j> = z_j
+  ## Each spin points along its own field, J (z_(j-1) + z_(j+1)) along z and B along x, repeated until it settles.
+  ## It stays ordered up to B = 2J, twice the critical field, and has no correlations beyond z_i z_j.
+  z <- rep(1, n)
+  repeat {
+    h <- J*(c(0, z[-n]) + c(z[-1], 0))
+    new <- h/sqrt(h^2 + B^2)
+    if (max(abs(new - z)) < 1e-12) break
+    z <- new
+  }
+  list(z=z, energy=-J*sum(z[-1]*z[-n]) - B*sum(sqrt(1 - z^2)))
+}
+
 themes <- list(                                                                       ## Colours of GitHub's two themes
   light = list(bg='#ffffff', fg='#1f2328', muted='#59636e', grid='#e6eaef', axis='#d1d9e0', accent='#0969da',
                grey='#818b98', band='#0969da33'),
@@ -127,6 +140,9 @@ sweep$rel <- (sweep$energy - sweep$e0)/abs(sweep$e0)
 
 grid <- seq(0.01, 0.99, by=0.01)                                         ## Exact long-range order of the same chain
 exact_order <- sapply(grid, function(B) mean(exact_correlations(n, J, B, middle)[far]))
+product <- lapply(grid, function(B) product_state(n, J, B))
+product_order <- sapply(product, function(p) mean(p$z[middle]*p$z[far]))
+product_rel <- mapply(function(p, B) { e0 <- exact_energy(n, J, B); (p$energy - e0)/abs(e0) }, product, grid)
 
 for (th in themes) {
   open_figure('field_sweep', th, width=8, height=4.6)
@@ -140,10 +156,11 @@ for (th in themes) {
   axis(1, col=NA, col.ticks=th$axis); axis(2, at=seq(0, 1, 0.25), col=NA, col.ticks=th$axis)
   abline(v=J, col=th$axis, lty=2)
   text(J, 1.03, 'critical point B = J', pos=4, cex=0.75, col=th$muted)
+  lines(grid, product_order, col=th$grey, lwd=1.4, lty=3)
   lines(grid, exact_order, col=th$grey, lwd=1.4)
   points(sweep$B, sweep$order, pch=19, cex=0.9, col=th$accent)
-  legend('bottomleft', legend=c('Network', 'Exact'), col=c(th$accent, th$grey),
-         pch=c(19, NA), lty=c(NA, 1), lwd=c(NA, 1.4), bty='n', cex=0.78, text.col=th$fg)
+  legend(0.55, 1, legend=c('Network', 'Exact', 'Product state'), col=c(th$accent, th$grey, th$grey),
+         pch=c(19, NA, NA), lty=c(NA, 1, 3), lwd=c(NA, 1.4, 1.4), bty='n', cex=0.78, text.col=th$fg)
   mtext('Order', side=3, line=0.6, adj=0, font=2, cex=0.9)
 
   ## Accuracy
@@ -154,15 +171,16 @@ for (th in themes) {
   log_axis(2, lo, hi, th)
   axis(1, col=NA, col.ticks=th$axis)
   abline(v=J, col=th$axis, lty=2)
+  lines(grid[product_rel > lo], product_rel[product_rel > lo], col=th$grey, lwd=1.4, lty=3)
   ok <- sweep$rel > lo
   segments(sweep$B[ok], pmax(sweep$rel[ok] - sweep$error[ok]/abs(sweep$e0[ok]), lo), sweep$B[ok],
            sweep$rel[ok] + sweep$error[ok]/abs(sweep$e0[ok]), col=th$accent)
   points(sweep$B[ok], sweep$rel[ok], pch=19, cex=0.9, col=th$accent)
   mtext('Accuracy', side=3, line=0.6, adj=0, font=2, cex=0.9)
 
-  mtext('The network learns the ordered phase, but not yet the disordered one', side=3, line=1.9, adj=0.02,
+  mtext('The network learns both phases, least accurately near the critical point', side=3, line=1.9, adj=0.02,
         outer=TRUE, cex=1.15, font=2, col=th$fg)
-  mtext('Ferromagnetic chain of 64 spins, J = 0.5, 16 hidden units; energies against the exact energy of each chain', side=3, line=0.7, adj=0.02,
+  mtext('Ferromagnetic chain of 64 spins, J = 0.5, 64 hidden units; energies against the exact energy of each chain', side=3, line=0.7, adj=0.02,
         outer=TRUE, cex=0.85, col=th$muted)
   dev.off()
 }

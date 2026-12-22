@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.1.0] - 2026-12-21
+
+The network now learns the disordered phase of a 64-spin chain. For $B$ from $1.3J$ to $1.9J$, its energy ends 0.1% to
+0.5% above the exact value, against 3% to 5% before.
+
+### Fixed
+
+- The weights start as centered random numbers. They used to start nearly equal, so the hidden units got nearly the same
+  updates. With 64 spins, 64 hidden units and one image at $B = 1.6J$, the random start ends 0.4% above the exact
+  energy, and the old one 0.9% to 2.3%
+  ([#11](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/11)).
+- In the disordered phase, $|B| \geq |J|$, the time step is shortened when one step would change the wave function too
+  much. With the block-diagonal $S$, training could diverge there.
+
+### Changed
+
+- The field sweep in `data/field_sweep` uses 64 hidden units for its 64 spins instead of 16. With 16, the energy stays
+  close to that of the best product state, which stays ordered up to $B = 2J$, whichever way the weights start.
+- The field sweep figure also shows the best product state (mean field), the baseline a network has to beat.
+- The imaginary time in the training log adds up the time steps actually taken.
+- The data and figures are regenerated. The long chains end as close to the exact energy as before.
+
+### Known issues
+
+- Near the critical point, $B$ from $J$ to $1.2J$, the energy of the 64-spin chain is still 1% to 1.6% above the exact
+  value, and it can jump by a few percent from one epoch to the next
+  ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
+- Longer disordered chains train more slowly. With 128 spins, 128 hidden units and four images at $B = 1.6J$, the energy
+  is 1.4% above the exact value after 1000 epochs and still falling.
+- The error bars don't account for the autocorrelation of the Markov chain, so they are too small.
+
 ## [2.0.0] - 2026-11-12
 
 The training now reaches the exact ground state. On the README's chains, 1024 spins with $J = -0.5$ and 1000 spins
@@ -54,5 +85,6 @@ An archival release of the project as it stood in March 2024, with the results s
 Intel's toolchain; the [release notes](https://github.com/acbbullock/Neural-Network-Quantum-States/releases/tag/v1.0.5)
 explain how to build it today.
 
+[2.1.0]: https://github.com/acbbullock/Neural-Network-Quantum-States/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/acbbullock/Neural-Network-Quantum-States/compare/v1.0.5...v2.0.0
 [1.0.5]: https://github.com/acbbullock/Neural-Network-Quantum-States/releases/tag/v1.0.5
