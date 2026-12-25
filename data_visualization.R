@@ -142,6 +142,7 @@ for (k in seq_along(chains)) {
   d <- read.csv(ch$file, header=TRUE)
   ch$e0 <- exact_energy(ch$n, abs(ch$J), abs(ch$B))
   ch$rel <- (d$Energy - ch$e0)/abs(ch$e0)
+  ch$variance <- d$Variance/ch$n                                         ## Variance of the local energy, per spin
   corrs <- as.matrix(read.csv(gzfile(ch$correlations)))                              ## Sites in rows, epochs in columns
   aligned <- if (ch$J < 0) (-1)^(seq_len(ch$n) - (ch$n %/% 2 + 1)) else 1        ## Signs of the perfectly ordered chain
   ch$order <- colMeans(corrs*aligned)
@@ -251,6 +252,24 @@ for (th in themes) {
   text(lim[2]/1.5, lim[2]/1.1, 'equal', adj=c(1, 0), cex=0.8, col=th$muted)
   title_block('The network matches the whole wavefunction',
               sprintf('All 4,096 configurations of 12 spins, J = 0.5, B = 0.8; overlap %.1f%%', 100*overlap), th)
+  dev.off()
+}
+
+## Variance of the energy of the two long chains ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+for (th in themes) {
+  open_figure('variance', th, width=8, height=4.4)
+  par(mar=c(4, 5.8, 4.4, 11.5))
+  lo <- 1e-6; hi <- 1
+  plot(NA, xlim=c(1, 1000), ylim=c(lo, hi), log='xy', axes=FALSE, xlab='Training epoch', ylab='')
+  mtext('Energy variance per spin', side=2, line=4.4, cex=0.95, las=0)
+  at <- 10^(-6:0)
+  abline(h=at, col=th$grid, lwd=0.8)
+  axis(2, at=at, labels=format(at, scientific=FALSE, drop0trailing=TRUE, trim=TRUE), col=NA, col.ticks=th$axis)
+  epoch_axis(th)
+  draw_chains('variance', th, lo)
+  label_chains(10^spread_labels(log10(last('variance')), 0.7), names_of, th)
+  title_block('The variance shows convergence without the exact answer',
+              'It is zero for an exact eigenstate. The same two chains at B = 0.1', th)
   dev.off()
 }
 

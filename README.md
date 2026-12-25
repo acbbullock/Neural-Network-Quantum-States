@@ -700,6 +700,19 @@ likely ones is for one of the two fully aligned configurations, whose
 probability is 39% too low. The program doesn't impose the symmetry that
 makes the two equal.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/variance_dark.svg">
+  <img alt="Variance of the energy per spin during training: it falls by about four orders of magnitude and levels off with the energy" src="data/variance_light.svg">
+</picture>
+
+Figure 4: Variance of the local energy, divided by the number of spins,
+while training the two chains of Figure 1. The local energy of an exact
+eigenstate is the same for every configuration, so its variance is zero.
+Here it falls by four orders of magnitude and levels off at the same
+epochs as the error in Figure 1. The variance needs no exact solution, so
+it can also show when training has converged in models that have none. It
+shows only that the state is close to an eigenstate, not which one.
+
 ## Building with fpm
 
 The project builds with [fpm](https://github.com/fortran-lang/fpm) and
