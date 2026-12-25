@@ -16,7 +16,7 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy during training: both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy and average order during training: the spins line up within a few epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
 Figure 1: Training the network on two chains in a weak transverse field
@@ -24,7 +24,11 @@ $B = 0.1$: 1024 spins with $J = -0.5$ and 1000 spins with $J = 0.5$,
 each with 64 hidden units and 256 samples per epoch on each of four
 images. The chain maps to free fermions, so its exact ground-state
 energy is known, and both networks end within 0.003% of it, after about
-400 epochs.
+400 epochs. The lower panel shows the average order, which is the
+correlation of each spin with the middle one, averaged over the chain
+and counted as positive where the two are aligned as in the ground
+state. The spins line up within a few epochs, and the rest of the
+training refines the energy. [Results](#results) has more figures.
 
 ## Quick start
 
@@ -55,8 +59,9 @@ images.
 6. [Derivation of Optimization
    Algorithm](#derivation-of-optimization-algorithm)
 7. [Fortran Implementation](#fortran-implementation)
-8. [Building with fpm](#building-with-fpm)
-9. [Citing](#citing)
+8. [Results](#results)
+9. [Building with fpm](#building-with-fpm)
+10. [Citing](#citing)
 
 ## Introduction
 
@@ -634,9 +639,19 @@ psi = RestrictedBoltzmannMachine(v_units, h_units)
 call psi%stochastic_optimization( ising_params=[J, B] )
 ```
 
-The output data consists of energies and spin correlations, which will
-be written to separate `csv` files in the `/data` folder upon successful
-execution.
+At the end of training, the program writes three files to the `data`
+folder. Their names end in `A` for an antiferromagnetic chain, $J < 0$,
+and in `F` for a ferromagnetic one:
+
+* `energies_*.csv` has a row for each epoch, with the energy, its
+  statistical error, the variance of the local energy and the imaginary
+  time $\tau$. In the disordered phase the steps vary in length, so the
+  time isn't proportional to the epoch.
+* `correlations_*.csv` has the correlation of every spin with the middle
+  one, with sites in rows and epochs in columns.
+* `network_*.npz` has the trained network, as arrays `a`, `b` and `w`
+  that `numpy.load` reads. Passing them to `RestrictedBoltzmannMachine`
+  as `a`, `b` and `w` gives a network that `log_amplitude` can evaluate.
 
 Note: with `init`, the real and imaginary parts of each weight are drawn
 from a Gaussian distribution with mean $0$ and standard deviation
@@ -650,6 +665,53 @@ disordered phase then ends much further from the ground state. There,
 also use about as many hidden units as spins. With only a quarter as
 many, the energy stays close to that of the best product state, in which
 every spin is tilted on its own.
+
+## Results
+
+The figures here, like Figure 1, compare the network with exact results.
+`Rscript data_visualization.R` draws them from the files in `data`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/correlations_dark.svg">
+  <img alt="Correlation against distance at three fields: the network follows the exact values in the ordered and the disordered phase" src="data/correlations_light.svg">
+</picture>
+
+Figure 2: Correlation with the middle spin against the distance from it,
+in chains of 64 spins with $J = 0.5$ and 64 hidden units, each trained
+at its own field $B$. In the disordered phase the correlations die out
+over a few sites, and the network follows them. In the product state,
+the best state in which every spin is tilted on its own, they stay
+almost constant up to the ends of the chain.
+Fields from 0.4 to 0.6 are not shown. Near the critical point $B = J$,
+the network still overestimates the correlations of distant spins
+([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/small_chain_dark.svg">
+  <img alt="Probability of each of the 4,096 configurations of 12 spins, from the network against the exact value: the points lie along the diagonal" src="data/small_chain_light.svg">
+</picture>
+
+Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
+and $B = 0.8$, from a network with 12 hidden units and from the exact
+ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
+normalized states is 99.7%, and the configurations that hold 94% of the
+exact probability come out within 20% of it. The largest error among the
+likely ones is for one of the two fully aligned configurations, whose
+probability is 39% too low. The program doesn't impose the symmetry that
+makes the two equal.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/variance_dark.svg">
+  <img alt="Variance of the energy per spin during training: it falls by about four orders of magnitude and levels off with the energy" src="data/variance_light.svg">
+</picture>
+
+Figure 4: Variance of the local energy, divided by the number of spins,
+while training the two chains of Figure 1. The local energy of an exact
+eigenstate is the same for every configuration, so its variance is zero.
+Here it falls by four orders of magnitude and levels off at the same
+epochs as the error in Figure 1. The variance needs no exact solution, so
+it can also show when training has converged in models that have none. It
+shows only that the state is close to an eigenstate, not which one.
 
 ## Building with fpm
 
