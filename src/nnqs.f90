@@ -93,7 +93,7 @@ module nnqs
     complex(rk), allocatable, dimension(:)   :: e_loc                                              !! Local energies
     real(rk),    allocatable, dimension(:)   :: corrs                                        !! Sample correlations
     real(rk),    allocatable, dimension(:,:) :: energies, correlations             !! Energy and correlation storage
-    real(rk) :: energy, sqerr, stderr, tau, dtau, acc                                          !! Recording variables
+    real(rk) :: energy, sqerr, stderr, variance, tau, dtau, acc                                   !! Recording variables
 
     real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
     complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
@@ -161,7 +161,7 @@ module nnqs
 
     if ( my_image() == 1 ) then                                                         !! Do preparation on image 1
       !! Allocate storage arrays on image 1:
-      allocate(energies(max_epochs,2), correlations(n,max_epochs), source=0.0_rk, stat=stat, errmsg=errmsg)
+      allocate(energies(max_epochs,4), correlations(n,max_epochs), source=0.0_rk, stat=stat, errmsg=errmsg)
       if (stat /= 0) error stop LF//errmsg                                                     !! Check allocation
 
       logfile = 'optimization_results.log'                                                         !! Set log file
@@ -192,12 +192,17 @@ module nnqs
                       energy=energy, sqerr=sqerr, &                                !! Scalar outputs
                       stat=stat, errmsg=errmsg)                  !! Error vars for local allocations
 
+      !! The variance of the whole complex local energy is that of H in the state ψ, and it is zero for an exact
+      !! eigenstate. The square error above uses the real part alone, which is what averages to the energy.
+      variance = var(e_loc%re) + var(e_loc%im)
+
       call sum_images(energy); energy = energy/image_count()                       !! Average energy across images
       call sum_images(sqerr);  stderr = sqrt(sqerr)/image_count()                   !! Average error across images
+      call sum_images(variance); variance = variance/image_count()                     !! Average variance across images
       call sum_images(corrs);  corrs = corrs/image_count()                   !! Average correlations across images
 
       if ( my_image() == 1 ) then                                                  !! Do data recording on image 1
-        energies(epoch,:) = [energy, stderr]                               !! Record energy and error to storage
+        energies(epoch,:) = [energy, stderr, variance, tau]                   !! Record energy, error, variance and time
         correlations(:,epoch) = corrs                                          !! Record correlations to storage
 
         !! Write progress report ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -243,8 +248,14 @@ module nnqs
       write(unit=*, fmt='(a)') logmsg                                                         !! Print log message
 
       !! Write data to files:
-      call to_file(energies(:epoch,:), './data/energies_'//self%alignment//'.csv', header=['Energy', 'Error '] )
+      call to_file(energies(:epoch,:), './data/energies_'//self%alignment//'.csv', &
+             header=[character(len=8) :: 'Energy', 'Error', 'Variance', 'Tau'])
       call to_file(correlations(:,:epoch), './data/correlations_'//self%alignment//'.csv', header=['Epoch'] )
+
+      !! The network as it was sampled in the last epoch, as named arrays that new_rbm and numpy.load can take:
+      call to_file(self%a, './data/network_'//self%alignment//'.npz', name='a')
+      call to_file(self%b, './data/network_'//self%alignment//'.npz', name='b')
+      call to_file(self%w, './data/network_'//self%alignment//'.npz', name='w')
     end if
   end subroutine stochastic_optimization
 

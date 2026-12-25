@@ -634,9 +634,19 @@ psi = RestrictedBoltzmannMachine(v_units, h_units)
 call psi%stochastic_optimization( ising_params=[J, B] )
 ```
 
-The output data consists of energies and spin correlations, which will
-be written to separate `csv` files in the `/data` folder upon successful
-execution.
+At the end of training, the program writes three files to the `data`
+folder. Their names end in `A` for an antiferromagnetic chain, $J < 0$,
+and in `F` for a ferromagnetic one:
+
+* `energies_*.csv` has a row for each epoch, with the energy, its
+  statistical error, the variance of the local energy and the imaginary
+  time $\tau$. In the disordered phase the steps vary in length, so the
+  time isn't proportional to the epoch.
+* `correlations_*.csv` has the correlation of every spin with the middle
+  one, with sites in rows and epochs in columns.
+* `network_*.npz` has the trained network, as arrays `a`, `b` and `w`
+  that `numpy.load` reads. Passing them to `RestrictedBoltzmannMachine`
+  as `a`, `b` and `w` gives a network that `log_amplitude` can evaluate.
 
 Note: with `init`, the real and imaginary parts of each weight are drawn
 from a Gaussian distribution with mean $0$ and standard deviation
