@@ -16,7 +16,7 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy during training: both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy and average order during training: the spins line up within a few epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
 Figure 1: Training the network on two chains in a weak transverse field
@@ -24,7 +24,11 @@ $B = 0.1$: 1024 spins with $J = -0.5$ and 1000 spins with $J = 0.5$,
 each with 64 hidden units and 256 samples per epoch on each of four
 images. The chain maps to free fermions, so its exact ground-state
 energy is known, and both networks end within 0.003% of it, after about
-400 epochs.
+400 epochs. The lower panel shows the average order, which is the
+correlation of each spin with the middle one, averaged over the chain
+and counted as positive where the two are aligned as in the ground
+state. The spins line up within a few epochs, and the rest of the
+training refines the energy. [Results](#results) has more figures.
 
 ## Quick start
 
