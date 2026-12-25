@@ -3,3 +3,5 @@ build
 *.gif
 # Raw correlations written by the program; the committed copies are gzipped by data/generate.sh
 data/correlations_*.csv
+# Trained networks written by the program; the figures need only data/small_chain.npz
+data/network_*.npz
