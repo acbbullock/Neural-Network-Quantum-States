@@ -43,6 +43,23 @@ product_state <- function(n, J, B) {   ## Best product state (mean field): every
   list(z=z, energy=-J*sum(z[-1]*z[-n]) - B*sum(sqrt(1 - z^2)))
 }
 
+read_npz <- function(file, name) {
+  ## One array of a NumPy .npz archive, as the program writes it: little-endian real or complex numbers in Fortran's
+  ## order, which is also R's. The archive isn't compressed, but unz would read it either way.
+  con <- unz(file, paste0(name, '.npy'), 'rb'); on.exit(close(con))
+  version <- as.integer(readBin(con, 'raw', 8)[7])
+  len <- readBin(con, 'integer', 1, size=if (version == 1) 2 else 4, signed=version != 1, endian='little')
+  header <- rawToChar(readBin(con, 'raw', len))
+  type <- sub(".*'descr': *'([^']+)'.*", '\\1', header)                              ## '<f4' is real32, '<c8' complex
+  dims <- as.integer(strsplit(gsub(' ', '', sub('.*\\(([^)]*)\\).*', '\\1', header)), ',')[[1]])
+  stopifnot(grepl('^<[fc]', type), length(dims) == 1 || grepl("'fortran_order': True", header))
+  parts <- if (substr(type, 2, 2) == 'c') 2 else 1
+  x <- readBin(con, 'numeric', parts*prod(dims), size=as.integer(substring(type, 3))/parts, endian='little')
+  if (parts == 2) x <- complex(real=x[c(TRUE, FALSE)], imaginary=x[c(FALSE, TRUE)])
+  if (length(dims) > 1) dim(x) <- dims
+  x
+}
+
 themes <- list(                                                                       ## Colours of GitHub's two themes
   light = list(bg='#ffffff', fg='#1f2328', muted='#59636e', grid='#e6eaef', axis='#d1d9e0', accent='#0969da',
                grey='#818b98', band='#0969da33'),
@@ -195,6 +212,45 @@ for (th in themes) {
   abline(h=seq(0, 1, 0.25), col=th$grid, lwd=0.8)
   axis(2, at=seq(0, 1, 0.25), col=NA, col.ticks=th$axis); epoch_axis(th)
   draw_chains('order', th)
+  dev.off()
+}
+
+## Every configuration of a chain of 12 spins ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+## The network trained on 12 spins with J = 0.5 and B = 0.8 is small enough to evaluate on all 2^12 configurations.
+n <- 12; J <- 0.5; B <- 0.8
+configurations <- as.matrix(expand.grid(rep(list(0:1), n)))               ## One per row; spin j is bit j-1 of its index
+index <- 0:(2^n - 1)
+coupling <- -J*rowSums((1 - 2*configurations[, -1])*(1 - 2*configurations[, -n]))
+hamiltonian <- function(psi) {                                                               ## H applied to a state psi
+  coupling*psi - B*rowSums(sapply(1:n, function(j) psi[bitwXor(index, 2^(j-1)) + 1]))
+}
+
+softplus <- function(z) ifelse(Re(z) > 0, z + log(1 + exp(-z)), log(1 + exp(z)))                    ## As in the program
+a <- read_npz('./data/small_chain.npz', 'a')
+b <- read_npz('./data/small_chain.npz', 'b')
+w <- read_npz('./data/small_chain.npz', 'w')
+theta <- sweep(configurations %*% t(w), 2, Conj(b), '+')
+log_psi <- drop(configurations %*% a) + rowSums(softplus(theta))
+network <- exp(log_psi - max(Re(log_psi)))
+network <- network/sqrt(sum(Mod(network)^2))
+
+ground <- rep(2^(-n/2), 2^n)                          ## Power iteration on n - H, whose largest eigenvalue is n - E_0
+for (k in 1:1500) { ground <- n*ground - hamiltonian(ground); ground <- ground/sqrt(sum(ground^2)) }
+stopifnot(abs(sum(ground*hamiltonian(ground)) - exact_energy(n, J, B)) < 1e-9)
+overlap <- Mod(sum(ground*network))^2
+
+for (th in themes) {
+  open_figure('small_chain', th, width=6, height=5.6)
+  par(mar=c(4.2, 5.4, 4.4, 1.2))
+  lim <- 10^c(floor(log10(min(ground^2, Mod(network)^2))), -2)
+  plot(NA, xlim=lim, ylim=lim, log='xy', axes=FALSE, xlab='Exact probability', ylab='')
+  mtext('Probability from the network', side=2, line=4, cex=0.95, las=0)
+  log_axis(1, lim[1], lim[2], th); log_axis(2, lim[1], lim[2], th)
+  lines(lim, lim, col=th$grey, lwd=1.6)
+  points(ground^2, Mod(network)^2, pch=16, cex=0.5, col=adjustcolor(th$accent, alpha.f=0.35))
+  text(lim[2]/1.5, lim[2]/1.1, 'equal', adj=c(1, 0), cex=0.8, col=th$muted)
+  title_block('The network matches the whole wavefunction',
+              sprintf('All 4,096 configurations of 12 spins, J = 0.5, B = 0.8; overlap %.1f%%', 100*overlap), th)
   dev.off()
 }
 

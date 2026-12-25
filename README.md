@@ -686,6 +686,20 @@ Fields from 0.4 to 0.6 are not shown. Near the critical point $B = J$,
 the network still overestimates the correlations of distant spins
 ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/small_chain_dark.svg">
+  <img alt="Probability of each of the 4,096 configurations of 12 spins, from the network against the exact value: the points lie along the diagonal" src="data/small_chain_light.svg">
+</picture>
+
+Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
+and $B = 0.8$, from a network with 12 hidden units and from the exact
+ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
+normalized states is 99.7%, and the configurations that hold 94% of the
+exact probability come out within 20% of it. The largest error among the
+likely ones is for one of the two fully aligned configurations, whose
+probability is 39% too low. The program doesn't impose the symmetry that
+makes the two equal.
+
 ## Building with fpm
 
 The project builds with [fpm](https://github.com/fortran-lang/fpm) and
