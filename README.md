@@ -55,8 +55,9 @@ images.
 6. [Derivation of Optimization
    Algorithm](#derivation-of-optimization-algorithm)
 7. [Fortran Implementation](#fortran-implementation)
-8. [Building with fpm](#building-with-fpm)
-9. [Citing](#citing)
+8. [Results](#results)
+9. [Building with fpm](#building-with-fpm)
+10. [Citing](#citing)
 
 ## Introduction
 
@@ -660,6 +661,26 @@ disordered phase then ends much further from the ground state. There,
 also use about as many hidden units as spins. With only a quarter as
 many, the energy stays close to that of the best product state, in which
 every spin is tilted on its own.
+
+## Results
+
+The figures here, like Figure 1, compare the network with exact results.
+`Rscript data_visualization.R` draws them from the files in `data`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data/correlations_dark.svg">
+  <img alt="Correlation against distance at three fields: the network follows the exact values in the ordered and the disordered phase" src="data/correlations_light.svg">
+</picture>
+
+Figure 2: Correlation with the middle spin against the distance from it,
+in chains of 64 spins with $J = 0.5$ and 64 hidden units, each trained
+at its own field $B$. In the disordered phase the correlations die out
+over a few sites, and the network follows them. In the product state,
+the best state in which every spin is tilted on its own, they stay
+almost constant up to the ends of the chain.
+Fields from 0.4 to 0.6 are not shown. Near the critical point $B = J$,
+the network still overestimates the correlations of distant spins
+([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
 
 ## Building with fpm
 

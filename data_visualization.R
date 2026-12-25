@@ -73,6 +73,46 @@ title_block <- function(title, subtitle, th) {
   mtext(subtitle, side=3, line=0.9, adj=0, cex=0.85, col=th$muted)
 }
 
+## Correlations against distance, from the field sweep ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+## Fields from 0.4 to 0.6 are left out: near the critical point at B = J the network stays too ordered (issue #18).
+n <- 64; J <- 0.5
+corr <- read.csv('./data/field_sweep/correlations.csv')
+middle <- n %/% 2 + 1
+distance <- 1:(n - middle)
+by_distance <- function(v) sapply(distance, function(d) mean(v[c(middle - d, middle + d)]))    ## Mean of the two sides
+shown <- lapply(c(0.3, 0.7, 0.9), function(B) {
+  z <- product_state(n, J, B)$z
+  list(B=B, phase=if (B < J) 'ordered' else 'disordered',
+       network=by_distance(corr$correlation[abs(corr$B - B) < 1e-9]),
+       exact=by_distance(exact_correlations(n, J, B, middle)), product=by_distance(z[middle]*z))
+})
+
+for (th in themes) {
+  open_figure('correlations', th, width=8, height=3.9)
+  layout(matrix(1:3, nrow=1), widths=c(1.16, 1, 1))
+  par(oma=c(0, 0, 3.6, 0), cex=0.83)
+  for (k in seq_along(shown)) {
+    s <- shown[[k]]
+    par(mar=c(4, if (k == 1) 4.2 else 1.6, 2.2, 0.8))
+    plot(NA, xlim=c(0, 32), ylim=c(-0.03, 1), axes=FALSE, xlab='Distance in sites',
+         ylab=if (k == 1) 'Correlation' else '')
+    abline(h=seq(0, 1, 0.25), col=th$grid, lwd=0.8)
+    axis(1, at=seq(0, 32, 8), col=NA, col.ticks=th$axis)
+    if (k == 1) axis(2, at=seq(0, 1, 0.25), col=NA, col.ticks=th$axis)
+    lines(distance, s$product, col=th$grey, lwd=1.6, lty=3)
+    lines(distance, s$exact, col=th$grey, lwd=1.6)
+    points(distance, s$network, pch=21, cex=1, lwd=0.8, col=th$bg, bg=th$accent)
+    mtext(sprintf('B = %.1f, %s', s$B, s$phase), side=3, line=0.5, adj=0, font=2, cex=0.78)
+    if (k == 2) legend('topright', legend=c('Network', 'Exact', 'Product state'), pch=c(19, NA, NA), lty=c(NA, 1, 3),
+                       lwd=c(NA, 1.6, 1.6), col=c(th$accent, th$grey, th$grey), bty='n', cex=0.9, text.col=th$fg)
+  }
+  mtext('The network learns how correlations fall off with distance', side=3, line=2, adj=0.012, outer=TRUE, cex=1.15,
+        font=2, col=th$fg)
+  mtext('Correlation with the middle spin of a 64-spin chain, J = 0.5, averaged over the last 100 epochs', side=3,
+        line=0.8, adj=0.012, outer=TRUE, cex=0.85, col=th$muted)
+  dev.off()
+}
+
 ## Training curves of the two long chains ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 chains <- list(
   list(file='./data/energies_A.csv', n=1024, J=-0.5, B=0.1, label='Antiferromagnet, 1024 spins'),
