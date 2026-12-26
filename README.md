@@ -16,7 +16,7 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy and average order during training: the spins line up within a few epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy and average order during training: most spins line up within ten epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
 Figure 1: Training the network on two chains in a weak transverse field
@@ -27,7 +27,7 @@ energy is known, and both networks end within 0.003% of it, after about
 400 epochs. The lower panel shows the average order, which is the
 correlation of each spin with the middle one, averaged over the chain
 and counted as positive where the two are aligned as in the ground
-state. The spins line up within a few epochs, and the rest of the
+state. Most spins line up within ten epochs, and the rest of the
 training refines the energy. [Results](#results) has more figures.
 
 ## Quick start
@@ -726,10 +726,10 @@ the network still overestimates the correlations of distant spins
 Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
 and $B = 0.8$, from a network with 12 hidden units and from the exact
 ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
-normalized states is 99.7%, and the configurations that hold 94% of the
+normalized states is 99.7%, and the configurations that hold 95% of the
 exact probability come out within 20% of it. The largest error among the
 likely ones is for one of the two fully aligned configurations, whose
-probability is 39% too low. The program doesn't impose the symmetry that
+probability is 38% too low. The program doesn't impose the symmetry that
 makes the two equal.
 
 <picture>

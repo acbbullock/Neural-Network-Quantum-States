@@ -16,9 +16,9 @@
 #     spins, because with fewer the errors beyond B = J are several times larger
 #   - a chain of 12 spins with J = 0.5 and B = 0.8, small enough to compare with the exact ground state on every
 #     configuration: small_chain.npz, the trained network
-# The networks of the long chains, network_A.npz and network_F.npz, are copied here too, but Git ignores them.
-# The two long chains take about 40 minutes on 8 free cores with ifx 2026.3. Their logs are collected in
-# optimization_results.log.
+# The networks of the long chains, network_A.npz and network_F.npz, are copied here too, but Git ignores them. The logs
+# of the two long chains are collected in optimization_results.log.
+# With JOBS = 4, everything takes about two minutes on 16 cores with ifx 2026.3.
 set -euo pipefail
 
 prog=$(readlink -f "$1")
