@@ -561,16 +561,22 @@ module nnqs
 
     real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
     complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
-    complex(rk), allocatable, dimension(:,:,:) :: O_w                           !! Log derivatives with respect to w
     real(rk),    allocatable, dimension(:)     :: y_a, S_a                      !! Solution, packed SR matrix for a
     real(rk),    allocatable, dimension(:,:)   :: G_a                                          !! Full matrix for a
+    complex(rk), allocatable, dimension(:)     :: F_a                          !! Forces for a, of the complex energies
     complex(rk), allocatable, dimension(:)     :: F_b, S_b                               !! Forces, SR matrix for b
-    complex(rk), allocatable, dimension(:,:)   :: F_w, S_w                               !! Forces, SR matrix for w
+    complex(rk), allocatable, dimension(:,:)   :: S_w                                   !! Packed SR matrices for w
+    complex(rk), allocatable, dimension(:,:)   :: O_k, V        !! O_b as columns, their sums weighted with each spin
+    complex(rk), allocatable, dimension(:,:)   :: P                      !! Products of the O_b, for each sample k
+    complex(rk), allocatable, dimension(:)     :: P_sum                                           !! Their sums over k
+    real(rk),    allocatable, dimension(:)     :: mean_a                                            !! Averages of O_a
+    complex(rk), allocatable, dimension(:)     :: mean_b                                            !! Averages of O_b
     complex(rk), allocatable, dimension(:)     :: dE                                     !! Centered local energies
     complex(rk), allocatable, dimension(:)     :: log_change     !! Change of ln ψ(s^k) per unit time for each sample
 
     real(rk) :: covar_norm, delta                                                   !! Normalization, regularization
-    integer  :: n, m, num_samples, i, ii, j, jj, ind                                      !! Size and loop variables
+    integer(ik) :: rare                                                 !! The value a spin has in fewer samples
+    integer  :: n, m, num_samples, ups, i, ii, j, k, ind             !! Sizes, samples with s_j = 1, loop variables
 
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
@@ -580,10 +586,13 @@ module nnqs
 
     delta   = 1e-3_rk                                                                !! Set regularization parameter
 
-    allocate(O_a(num_samples,n), O_b(num_samples,m), O_w(num_samples,m,n), log_change(num_samples))
-    allocate(F_b(m), F_w(m,n), S_b((m*(m+1))/2), S_w((m*(m+1))/2,n))
+    allocate(O_a(num_samples,n), O_b(num_samples,m), log_change(num_samples), F_b(m), S_b((m*(m+1))/2))
+    allocate(mean_a(n), mean_b(m), P((m*(m+1))/2,num_samples), P_sum((m*(m+1))/2), S_w((m*(m+1))/2,n))
 
-    dE = e_loc - sum(e_loc)/num_samples                                                 !! Center the local energies
+    !! Center the local energies. They are large compared with their spread, so the first pass leaves a rounding error of
+    !! the average, which would add to the forces. The second pass removes it.
+    dE = e_loc - sum(e_loc)/num_samples
+    dE = dE - sum(dE)/num_samples
 
     !! Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     O_a(:,:) = real(samples, kind=rk)                                         !! O_a(k,j) = 𝜕/𝜕a_j ln ψ(s^k) = s_j^k
@@ -593,16 +602,20 @@ module nnqs
       O_b(:,i) = sigmoid(conjg(self%b(i)) + O_b(:,i))   !! O_b(k,i) = 𝜕/𝜕b_i ln ψ(s^k) = exp(θ_i^k)/(1 + exp(θ_i^k))
     end do
 
-    do concurrent (j = 1:n, i = 1:m) shared(O_a, O_b, O_w)
-      O_w(:,i,j) = O_a(:,j)*O_b(:,i)         !! O_w(k,i,j) = 𝜕/𝜕w_ij ln ψ(s^k) = s_j^k exp(θ_i^k)/(1 + exp(θ_i^k))
+    !! 𝜕/𝜕w_ij ln ψ(s^k) = s_j^k exp(θ_i^k)/(1 + exp(θ_i^k)) = s_j^k O_b(k,i), so these derivatives are not stored.
+
+    do concurrent (j = 1:n) shared(O_a, mean_a)
+      mean_a(j) = sum(O_a(:,j))/num_samples
+      O_a(:,j) = O_a(:,j) - mean_a(j)                                         !! Center each column about its mean
+    end do
+
+    do concurrent (i = 1:m) shared(O_b, mean_b)
+      mean_b(i) = sum(O_b(:,i))/num_samples
+      O_b(:,i) = O_b(:,i) - mean_b(i)                                         !! Center each column about its mean
     end do
     !! End Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (j = 1:n) shared(O_a)
-      O_a(:,j) = O_a(:,j) - sum(O_a(:,j))/num_samples                         !! Center each column about its mean
-    end do
-
     if ( n <= num_samples ) then
       G_a = matmul(transpose(O_a), O_a)*covar_norm                                                 !! Covariance S
       y_a = matmul(dE%re, O_a)*covar_norm                              !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
@@ -631,7 +644,6 @@ module nnqs
 
     !! Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     do concurrent (i = 1:m) shared(O_b, F_b, dE)
-      O_b(:,i) = O_b(:,i) - sum(O_b(:,i))/num_samples                         !! Center each column about its mean
       F_b(i) = sum(conjg(O_b(:,i))*dE)*covar_norm                                     !! F(i) = ⟨Δ∂_{b_i}^† ΔH⟩
     end do
 
@@ -646,28 +658,59 @@ module nnqs
     !! End Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (j = 1:n, i = 1:m) shared(O_w, F_w, dE)
-      O_w(:,i,j) = O_w(:,i,j) - sum(O_w(:,i,j))/num_samples                   !! Center each column about its mean
-      F_w(i,j) = sum(conjg(O_w(:,i,j))*dE)*covar_norm                            !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
+    !! The derivatives s_j O_b are products of two variables that hardly fluctuate late in training. Their covariances are
+    !! small differences between large sums, and δ would amplify the rounding errors. So the sums are written with the
+    !! centered O_a and O_b and the averages: s_j O_b = (O_a + mean_a)(O_b + mean_b).
+    O_k = transpose(O_b)
+    V = matmul(O_k, O_a)                                                     !! Σ_k s_j^k O_b(k,i) for the centered O_b
+
+    x_w(:,:) = matmul(conjg(O_k)*spread(dE, dim=1, ncopies=m), O_a)*covar_norm           !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
+    F_a = matmul(dE, O_a)*covar_norm
+    do concurrent (j = 1:n) shared(x_w, F_a, F_b, mean_a, mean_b)
+      x_w(:,j) = x_w(:,j) + conjg(mean_b)*F_a(j) + F_b*mean_a(j)
     end do
 
-    do concurrent (j = 1:n, ii = 1:m, i = 1:m, i >= ii) shared(S_w, O_w) local(ind)
-      ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + (i-ii) + 1                                      !! Packed index mapping
-      S_w(ind,j) = sum(conjg(O_w(:,i,j))*O_w(:,ii,j))*covar_norm                                     !! Covariance
-      if (i == ii) S_w(ind,j) = S_w(ind,j)%re + delta                           !! Add regularization to diagonals
+    !! Since s_j is 0 or 1, S for spin j sums the products conjg(O_b(k,i))*O_b(k,ii) over the samples k with s_j^k = 1.
+    !! It is enough to add up the samples with the rarer value, which are few when the spins are ordered.
+    do concurrent (k = 1:num_samples, ii = 1:m) shared(P, O_k) local(ind)
+      ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + 1                             !! Packed index of the diagonal element ii
+      P(ind:ind+m-ii,k) = conjg(O_k(ii:m,k))*O_k(ii,k)
+    end do
+
+    P_sum(:) = (0.0_rk,0.0_rk)
+    do k = 1, num_samples
+      P_sum(:) = P_sum + P(:,k)
+    end do
+
+    do concurrent (j = 1:n) shared(S_w, P, P_sum, V, mean_b, samples) local(ups, rare, k, ii, ind)
+      ups = count(samples(:,j) == 1_ik)
+      rare = merge(1_ik, 0_ik, 2*ups <= num_samples)
+
+      S_w(:,j) = (0.0_rk,0.0_rk)
+      do k = 1, num_samples
+        if ( samples(k,j) == rare ) S_w(:,j) = S_w(:,j) + P(:,k)
+      end do
+      if ( rare == 0_ik ) S_w(:,j) = P_sum - S_w(:,j)
+
+      do ii = 1, m
+        ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + 1                           !! Packed index of the diagonal element ii
+        S_w(ind:ind+m-ii,j) = ( S_w(ind:ind+m-ii,j) - conjg(V(ii:m,j))*V(ii,j)/num_samples + &         !! Covariance
+                                ( conjg(mean_b(ii:m))*V(ii,j) + conjg(V(ii:m,j) + ups*mean_b(ii:m))*mean_b(ii) )* &
+                                real(num_samples-ups, kind=rk)/num_samples )*covar_norm
+        S_w(ind,j) = S_w(ind,j)%re + delta                                      !! Add regularization to diagonals
+      end do
     end do
 
     do j = 1, n
-      x_w(:,j) = F_w(:,j)
       call ppsv(AP=S_w(:,j), x=x_w(:,j), uplo='L')                         !! Stochastic reconfiguration x = S^{-1}F
     end do
     !! End Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Size of the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    log_change(:) = matmul(O_a, x_a) + matmul(O_b, x_b)                     !! The centered O_a, O_b and O_w from above
-    do j = 1, n
-      log_change(:) = log_change + matmul(O_w(:,:,j), x_w(:,j))
-    end do
+    !! With s_j O_b as above, up to a constant that centering removes:
+    log_change(:) = sum((O_k + spread(mean_b, dim=2, ncopies=num_samples))*matmul(x_w, transpose(O_a)), dim=1)
+    log_change(:) = log_change - sum(log_change)/num_samples
+    log_change(:) = log_change + matmul(O_a, x_a) + matmul(O_b, x_b + matmul(x_w, mean_a))
     change = sqrt(sum(log_change%re**2 + log_change%im**2)*covar_norm)
     !! End Size of the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   end subroutine reconfiguration_step
