@@ -16,7 +16,7 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy and average order during training: the spins line up within a few epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy and average order during training: most spins line up within ten epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
 Figure 1: Training the network on two chains in a weak transverse field
@@ -27,7 +27,7 @@ energy is known, and both networks end within 0.003% of it, after about
 400 epochs. The lower panel shows the average order, which is the
 correlation of each spin with the middle one, averaged over the chain
 and counted as positive where the two are aligned as in the ground
-state. The spins line up within a few epochs, and the rest of the
+state. Most spins line up within ten epochs, and the rest of the
 training refines the energy. [Results](#results) has more figures.
 
 ## Quick start
@@ -43,7 +43,7 @@ fpm run --profile release -- 64 16 0.5 0.1
 ```
 
 The last line trains a chain of 64 spins with 16 hidden units, $J =
-0.5$ and $B = 0.1$ in about a minute on one core. It ends within 0.02%
+0.5$ and $B = 0.1$ in a few seconds on one core. It ends within 0.02%
 of the exact energy, $-31.831$, and writes its energies to `data/energies_F.csv`,
 replacing the committed file (`git restore data` puts it back).
 [Building with fpm](#building-with-fpm) explains how to run on many
@@ -575,8 +575,9 @@ type RestrictedBoltzmannMachine
         procedure, pass(self), public :: log_amplitude                          !! ln ψ(s) for one s
         procedure, pass(self), public :: prob_ratio               !! Probability ratio p(s_2)/p(s_1)
         procedure, pass(self), public :: ising_energy                          !! Ising local energy
+        procedure, pass(self), public :: sample_distribution       !! MCMC routine for sampling p(s)
+        procedure, pass(self), public :: reconfiguration_step  !! Direction of the step for a, b, w
         procedure, pass(self)         :: init                              !! Initialization routine
-        procedure, pass(self)         :: sample_distribution       !! MCMC routine for sampling p(s)
         procedure, pass(self)         :: propagate        !! Routine for updating weights and biases
 end type RestrictedBoltzmannMachine
 ```
@@ -614,10 +615,41 @@ RestrictedBoltzmannMachine
     |---stochastic_optimization
     |   |---init
     |   |---sample_distribution
-    |   |   |---prob_ratio
-    |   |   |---ising_energy
     |   |---propagate
+    |   |   |---reconfiguration_step
 ```
+
+Training doesn't call `log_amplitude`, `prob_ratio` and `ising_energy`.
+They evaluate a given network directly from $\ln \psi$, and the tests
+compare the faster calculations below with them.
+
+Most of the time in training goes into ratios
+$\psi(s',\alpha)/\psi(s,\alpha)$ for configurations $s'$ that differ
+from $s$ in a single spin $j$. Each step of the Markov chain needs one,
+and each local energy needs $n$. With $\theta_i = b_i^\* + \sum_j w_{ij}
+s_j$, such a ratio is
+    $$\frac{\psi(s',\alpha)}{\psi(s,\alpha)} = e^{\pm a_j}
+    \prod_{i=1}^m \frac{1 + e^{\theta_i \pm w_{ij}}}{1 + e^{\theta_i}}
+    = e^{\pm a_j} \prod_{i=1}^m \left[ 1 + g_i \left( e^{\pm w_{ij}} -
+    1 \right) \right], \qquad g_i = \frac{e^{\theta_i}}{1 +
+    e^{\theta_i}}$$
+where the sign is positive if $s_j$ goes from $0$ to $1$, and negative
+otherwise. The exponentials of the parameters are the same for all
+samples, so `sample_distribution` computes them once per epoch, and each
+ratio then takes only multiplications. When a flip is accepted, $g_i$
+becomes $g_i e^{\pm w_{ij}} / [1 + g_i (e^{\pm w_{ij}} - 1)]$. It is
+computed afresh from $\theta_i$ after every $n$ steps, so that rounding
+errors don't build up.
+
+The step for the weights uses that $O_{w_{ij}}(s,\alpha) = s_j g_i$.
+For each spin $j$, `reconfiguration_step` gets the $m \times m$ block of
+$S(\alpha)$ by adding up the products $g_i^\* g_{i'}$ of the samples
+with $s_j = 1$, or by subtracting those with $s_j = 0$ from the total if
+they are fewer. In the ordered phase, that leaves few terms. The block
+for the biases $a$ has $n$ rows, but its rank is less than the number of
+samples $N$. If $n > N$, the program solves an equivalent system with $N$
+rows instead. These rearrangements don't change the algorithm, only the
+rounding errors.
 
 The `stochastic_optimization` routine takes advantage of the coarray
 features of Fortran 2008 and, in particular, the collective subroutine
@@ -694,10 +726,10 @@ the network still overestimates the correlations of distant spins
 Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
 and $B = 0.8$, from a network with 12 hidden units and from the exact
 ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
-normalized states is 99.7%, and the configurations that hold 94% of the
+normalized states is 99.7%, and the configurations that hold 95% of the
 exact probability come out within 20% of it. The largest error among the
 likely ones is for one of the two fully aligned configurations, whose
-probability is 39% too low. The program doesn't impose the symmetry that
+probability is 38% too low. The program doesn't impose the symmetry that
 makes the two equal.
 
 <picture>

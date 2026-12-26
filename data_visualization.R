@@ -204,7 +204,7 @@ for (th in themes) {
   label_chains(10^spread_labels(log10(pmax(last('rel'), lo)), 0.9),
                sprintf('%s\n%s above exact', names_of, percent(signif(last('rel'), 2))), th)
   title_block('A neural network learns the ground state of a quantum spin chain',
-              'At B = 0.1. The spins line up within a few epochs, and then the training refines the energy', th)
+              'At B = 0.1. Most spins line up within ten epochs, and then the training refines the energy', th)
 
   ## Order
   par(mar=c(4, 5.8, 1.2, 11.5))
