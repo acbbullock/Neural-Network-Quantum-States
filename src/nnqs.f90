@@ -32,6 +32,7 @@ module nnqs
       procedure, pass(self), public :: ising_energy                                          !! Ising local energy
       procedure, pass(self), public :: sample_distribution                      !! MCMC routine for sampling |ψ|^2
       procedure, pass(self)         :: init                                              !! Initialization routine
+      procedure, pass(self), public :: reconfiguration_step          !! Direction of the step for weights and biases
       procedure, pass(self)         :: propagate                        !! Routine for updating weights and biases
   end type RestrictedBoltzmannMachine
 
@@ -88,20 +89,12 @@ module nnqs
 
     integer(ik), allocatable, dimension(:)   :: start_sample                         !! Start sample for Monte Carlo
     integer(ik), allocatable, dimension(:,:) :: samples                                      !! Sample storage array
-    integer :: epoch, max_epochs, num_samples, n, m           !! Loop variable, max epochs, number of samples, spins
+    integer :: epoch, max_epochs, num_samples, n              !! Loop variable, max epochs, number of samples, spins
 
     complex(rk), allocatable, dimension(:)   :: e_loc                                              !! Local energies
     real(rk),    allocatable, dimension(:)   :: corrs                                        !! Sample correlations
     real(rk),    allocatable, dimension(:,:) :: energies, correlations             !! Energy and correlation storage
     real(rk) :: energy, sqerr, stderr, variance, tau, dtau, acc                                   !! Recording variables
-
-    real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
-    complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
-    complex(rk), allocatable, dimension(:,:,:) :: O_w                           !! Log derivatives with respect to w
-
-    real(rk),    allocatable, dimension(:)   :: F_a, S_a, x_a             !! Forces, SR matrix, solution array for a
-    complex(rk), allocatable, dimension(:)   :: F_b, S_b, x_b             !! Forces, SR matrix, solution array for b
-    complex(rk), allocatable, dimension(:,:) :: F_w, S_w, x_w             !! Forces, SR matrix, solution array for w
 
     character(len=:), allocatable :: logfile, logmsg                                          !! Recording variables
     character(len=10)             :: date, time                                                     !! Date and time
@@ -135,7 +128,6 @@ module nnqs
     end if
 
     n = self%v_units                                                                          !! Get number of spins
-    m = self%h_units                                                                   !! Get number of hidden units
     max_epochs = 1000                                                                          !! Set maximum epochs
     num_samples = 256                                                            !! Set number of samples to produce
     stat = 0                                                                                !! Initialize error stat
@@ -150,16 +142,6 @@ module nnqs
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
     allocate(corrs(n), source=0.0_rk, stat=stat, errmsg=errmsg)
-    if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
-
-    allocate(O_a(num_samples,n), F_a(n), S_a((n*(n+1))/2), x_a(n), source=0.0_rk, stat=stat, errmsg=errmsg)
-    if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
-
-    allocate(O_b(num_samples,m), F_b(m), S_b((m*(m+1))/2), x_b(m), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
-    if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
-
-    allocate(O_w(num_samples,m,n), F_w(m,n), S_w((m*(m+1))/2,n), x_w(m,n), source=(0.0_rk,0.0_rk), &
-         stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
     call random_sample(start_sample)                                                !! Randomize the starting sample
@@ -225,14 +207,7 @@ module nnqs
       call sum_images(acc); acc = acc/image_count()                              !! Average accuracy across images
       if ( epoch == max_epochs ) exit learning                                                     !! Exit condition
 
-      e_loc = e_loc - sum(e_loc)/num_samples                                          !! Center the local energies
-
-      call self%propagate(ising_params=ising_params, e_loc=e_loc, samples=samples, &          !! Update parameters
-                O_a=O_a, O_b=O_b, O_w=O_w, &
-                F_a=F_a, F_b=F_b, F_w=F_w, &
-                S_a=S_a, S_b=S_b, S_w=S_w, &
-                x_a=x_a, x_b=x_b, x_w=x_w, &
-                dtau=dtau)
+      call self%propagate(ising_params=ising_params, e_loc=e_loc, samples=samples, dtau=dtau)   !! Update parameters
       call sum_images(dtau); tau = tau + dtau/image_count()          !! Images average their steps, so also their times
     end do learning
 
@@ -530,8 +505,7 @@ module nnqs
     energy = e_coupling + e_transverse              !! Local energy is sum of coupling and transverse field energies
   end subroutine ising_energy
 
-  pure recursive subroutine propagate(self, ising_params, e_loc, samples, O_a, O_b, O_w, F_a, F_b, F_w, S_a, S_b, S_w, &
-                      x_a, x_b, x_w, dtau)
+  pure recursive subroutine propagate(self, ising_params, e_loc, samples, dtau)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for updating parameters according to stochastic optimization update rule
     !!
@@ -546,20 +520,55 @@ module nnqs
     !! full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change per spin.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
-    real(rk),    contiguous, dimension(:),     intent(in)    :: ising_params                     !! Ising parameters
-    complex(rk), contiguous, dimension(:),     intent(in)    :: e_loc                     !! Centered local energies
-    integer(ik), contiguous, dimension(:,:),   intent(in)    :: samples                            !! Network inputs
-    real(rk),    contiguous, dimension(:,:),   intent(inout) :: O_a                         !! Log derivatives for a
-    complex(rk), contiguous, dimension(:,:),   intent(inout) :: O_b                         !! Log derivatives for b
-    complex(rk), contiguous, dimension(:,:,:), intent(inout) :: O_w                         !! Log derivatives for w
-    real(rk),    contiguous, dimension(:),     intent(inout) :: F_a, S_a, x_a    !! Forces, SR matrix, solutions arr
-    complex(rk), contiguous, dimension(:),     intent(inout) :: F_b, S_b, x_b    !! Forces, SR matrix, solutions arr
-    complex(rk), contiguous, dimension(:,:),   intent(inout) :: F_w, S_w, x_w    !! Forces, SR matrix, solutions arr
+    real(rk),    contiguous, dimension(:),   intent(in)  :: ising_params                         !! Ising parameters
+    complex(rk), contiguous, dimension(:),   intent(in)  :: e_loc                                  !! Local energies
+    integer(ik), contiguous, dimension(:,:), intent(in)  :: samples                                !! Network inputs
+    real(rk),                                intent(out) :: dtau                         !! Time step that was taken
 
-    real(rk),                                  intent(out)   :: dtau                   !! Time step that was taken
+    real(rk),    allocatable, dimension(:)   :: x_a                                               !! Direction for a
+    complex(rk), allocatable, dimension(:)   :: x_b                                               !! Direction for b
+    complex(rk), allocatable, dimension(:,:) :: x_w                                               !! Direction for w
+    real(rk) :: max_change, change                                         !! Limit and size of the change of ln ψ
 
-    complex(rk) :: log_change(size(samples, dim=1))              !! Change of ln ψ(s^k) per unit time, for each sample
-    real(rk)    :: covar_norm, delta, max_change, change     !! Normalization, regularization, limit and size of step
+    allocate(x_a(self%v_units), x_b(self%h_units), x_w(self%h_units,self%v_units))
+    call self%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
+
+    dtau = 0.01_rk                                                                               !! Longest time step
+    max_change = 0.05_rk*sqrt(real(self%v_units, kind=rk))                      !! Largest change of ln ψ in one step
+
+    if ( abs(ising_params(2)) >= abs(ising_params(1)) ) then                                   !! Disordered phase
+      if ( dtau*change > max_change ) dtau = max_change/change                                 !! Shorten a long step
+    end if
+
+    self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
+    self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
+    self%w(:,:) = self%w - dtau*x_w                                                                !! Update weights
+  end subroutine propagate
+
+  pure recursive subroutine reconfiguration_step(self, e_loc, samples, x_a, x_b, x_w, change)
+    !---------------------------------------------------------------------------------------------------------------
+    !! The direction x = S^{-1} F of stochastic reconfiguration for each parameter block, from the samples and their
+    !! local energies
+    !---------------------------------------------------------------------------------------------------------------
+    class(RestrictedBoltzmannMachine), intent(in) :: self                                       !! Boltzmann machine
+    complex(rk), contiguous, dimension(:),   intent(in)  :: e_loc                                  !! Local energies
+    integer(ik), contiguous, dimension(:,:), intent(in)  :: samples                                !! Network inputs
+    real(rk),    contiguous, dimension(:),   intent(out) :: x_a                                   !! Direction for a
+    complex(rk), contiguous, dimension(:),   intent(out) :: x_b                                   !! Direction for b
+    complex(rk), contiguous, dimension(:,:), intent(out) :: x_w                                   !! Direction for w
+    real(rk),                                intent(out) :: change   !! Standard deviation of the change of ln ψ per
+                                                                     !! unit time over the samples
+
+    real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
+    complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
+    complex(rk), allocatable, dimension(:,:,:) :: O_w                           !! Log derivatives with respect to w
+    real(rk),    allocatable, dimension(:)     :: F_a, S_a                               !! Forces, SR matrix for a
+    complex(rk), allocatable, dimension(:)     :: F_b, S_b                               !! Forces, SR matrix for b
+    complex(rk), allocatable, dimension(:,:)   :: F_w, S_w                               !! Forces, SR matrix for w
+    complex(rk), allocatable, dimension(:)     :: dE                                     !! Centered local energies
+    complex(rk), allocatable, dimension(:)     :: log_change     !! Change of ln ψ(s^k) per unit time for each sample
+
+    real(rk) :: covar_norm, delta                                                   !! Normalization, regularization
     integer  :: n, m, num_samples, i, ii, j, jj, ind                                      !! Size and loop variables
 
     n = self%v_units                                                                          !! Get number of spins
@@ -569,8 +578,11 @@ module nnqs
     covar_norm  = 1.0_rk/(num_samples - 1)                                    !! Set sample covariance normalization
 
     delta   = 1e-3_rk                                                                !! Set regularization parameter
-    dtau    = 0.01_rk                                                                            !! Longest time step
-    max_change = 0.05_rk*sqrt(real(n, kind=rk))                                 !! Largest change of ln ψ in one step
+
+    allocate(O_a(num_samples,n), O_b(num_samples,m), O_w(num_samples,m,n), log_change(num_samples))
+    allocate(F_a(n), F_b(m), F_w(m,n), S_a((n*(n+1))/2), S_b((m*(m+1))/2), S_w((m*(m+1))/2,n))
+
+    dE = e_loc - sum(e_loc)/num_samples                                                 !! Center the local energies
 
     !! Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     O_a(:,:) = real(samples, kind=rk)                                         !! O_a(k,j) = 𝜕/𝜕a_j ln ψ(s^k) = s_j^k
@@ -586,9 +598,9 @@ module nnqs
     !! End Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (j = 1:n) shared(O_a, F_a, e_loc)
+    do concurrent (j = 1:n) shared(O_a, F_a, dE)
       O_a(:,j) = O_a(:,j) - sum(O_a(:,j))/num_samples                         !! Center each column about its mean
-      F_a(j) = sum(O_a(:,j)*e_loc%re)*covar_norm                       !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
+      F_a(j) = sum(O_a(:,j)*dE%re)*covar_norm                       !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
     end do
 
     do concurrent (jj = 1:n, j = 1:n, j >= jj) shared(S_a, O_a) local(ind)
@@ -601,9 +613,9 @@ module nnqs
     !! End Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (i = 1:m) shared(O_b, F_b, e_loc)
+    do concurrent (i = 1:m) shared(O_b, F_b, dE)
       O_b(:,i) = O_b(:,i) - sum(O_b(:,i))/num_samples                         !! Center each column about its mean
-      F_b(i) = sum(conjg(O_b(:,i))*e_loc)*covar_norm                                     !! F(i) = ⟨Δ∂_{b_i}^† ΔH⟩
+      F_b(i) = sum(conjg(O_b(:,i))*dE)*covar_norm                                     !! F(i) = ⟨Δ∂_{b_i}^† ΔH⟩
     end do
 
     do concurrent (ii = 1:m, i = 1:m, i >= ii) shared(S_b, O_b) local(ind)
@@ -616,9 +628,9 @@ module nnqs
     !! End Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (j = 1:n, i = 1:m) shared(O_w, F_w, e_loc)
+    do concurrent (j = 1:n, i = 1:m) shared(O_w, F_w, dE)
       O_w(:,i,j) = O_w(:,i,j) - sum(O_w(:,i,j))/num_samples                   !! Center each column about its mean
-      F_w(i,j) = sum(conjg(O_w(:,i,j))*e_loc)*covar_norm                            !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
+      F_w(i,j) = sum(conjg(O_w(:,i,j))*dE)*covar_norm                            !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
     end do
 
     do concurrent (j = 1:n, ii = 1:m, i = 1:m, i >= ii) shared(S_w, O_w) local(ind)
@@ -632,21 +644,14 @@ module nnqs
     end do
     !! End Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    !! Take the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    !! Size of the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     log_change(:) = matmul(O_a, x_a) + matmul(O_b, x_b)                     !! The centered O_a, O_b and O_w from above
     do j = 1, n
       log_change(:) = log_change + matmul(O_w(:,:,j), x_w(:,j))
     end do
     change = sqrt(sum(log_change%re**2 + log_change%im**2)*covar_norm)
-    if ( abs(ising_params(2)) >= abs(ising_params(1)) ) then                                   !! Disordered phase
-      if ( dtau*change > max_change ) dtau = max_change/change                                 !! Shorten a long step
-    end if
-
-    self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
-    self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
-    self%w(:,:) = self%w - dtau*x_w                                                                !! Update weights
-    !! End Take the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  end subroutine propagate
+    !! End Size of the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  end subroutine reconfiguration_step
 
   impure recursive subroutine random_sample(s)
     !---------------------------------------------------------------------------------------------------------------

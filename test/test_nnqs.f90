@@ -3,7 +3,7 @@ program test_nnqs
   !! Checks the building blocks of the optimization against independent calculations: the LAPACK interface against
   !! systems with known solutions, and the network's probability ratios and local energies against values computed
   !! directly from ln ψ for random parameters. The sampler is checked against the exact probabilities |ψ|^2 of a chain
-  !! small enough to enumerate.
+  !! small enough to enumerate, and the optimization step against the same formulas in double precision.
   !-------------------------------------------------------------------------------------------------------------------
   use, intrinsic :: iso_fortran_env, only: rk=>real32, dp=>real64, ik=>int8, output_unit
   use nnqs, only: RestrictedBoltzmannMachine
@@ -25,6 +25,9 @@ program test_nnqs
   call test_sampler(n=6,  m=5,  num_samples=200000)
   call test_sampler(n=40, m=37, num_samples=500)
   call test_sampler_large_parameters()
+  call test_step(n=12, m=9,  num_samples=100, order=0.5_rk, offset=0.0_rk)
+  call test_step(n=30, m=8,  num_samples=100, order=0.98_rk, offset=-500.0_rk)
+  call test_step(n=70, m=20, num_samples=50,  order=0.98_rk, offset=-500.0_rk)
 
   if ( failures > 0 ) then
     write(output_unit, '(i0,a)') failures, ' check(s) failed.'
@@ -289,5 +292,82 @@ program test_nnqs
     call check(all(ieee_is_finite(e_loc%re)) .and. all(ieee_is_finite(e_loc%im)), &
                'the sampler gives finite local energies for large parameters', 0.0_rk)
   end subroutine test_sampler_large_parameters
+
+  subroutine test_step(n, m, num_samples, order, offset)
+    !! The step x = (S + δ)^{-1} F of each parameter block against its definition, in double precision and with every
+    !! logarithmic derivative stored. `order` is the probability that s_j = 1. Late in training nearly all spins are
+    !! alike and the local energies are large compared with their spread, here through `offset`. The step then depends on
+    !! small differences between large numbers, and an error in them is divided by the small shift δ.
+    integer,  intent(in) :: n, m, num_samples
+    real(rk), intent(in) :: order, offset
+    type(RestrictedBoltzmannMachine) :: psi
+    real(rk)    :: a(n), x_a(n), r(num_samples,n), e(num_samples,2), change, err
+    complex(rk) :: b(m), w(m,n), x_b(m), x_w(m,n), e_loc(num_samples)
+    integer(ik) :: samples(num_samples,n)
+    complex(dp) :: theta(num_samples,m), O_b(num_samples,m), dE(num_samples), y_a(n), y_b(m), y_w(m,n), dlog(num_samples)
+    integer     :: i, j
+    character(len=60) :: label
+
+    call random_machine(n, m, psi, a, b, w)
+    call random_number(r); call random_number(e)
+    samples = merge(1_ik, 0_ik, r < order)
+    e_loc = cmplx(offset + e(:,1), e(:,2) - 0.5_rk, kind=rk)
+    call psi%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
+
+    dE = e_loc; dE = dE - sum(dE)/num_samples
+    do i = 1, m
+      theta(:,i) = conjg(b(i)) + matmul(real(samples, kind=dp), cmplx(w(i,:), kind=dp))
+    end do
+    O_b = exp(theta)/(1.0_dp + exp(theta))
+
+    dlog = (0.0_dp,0.0_dp)
+    call solve(cmplx(samples, kind=dp), cmplx(dE%re, kind=dp), y_a, dlog)
+    call solve(O_b, dE, y_b, dlog)
+    do j = 1, n
+      call solve(spread(cmplx(samples(:,j), kind=dp), 2, m)*O_b, dE, y_w(:,j), dlog)
+    end do
+
+    write(label, '(i0,a,i0,a,i0,a)') n, ' x ', m, ', ', num_samples, ' samples'
+    err = real(sqrt(sum(abs(x_a - y_a)**2)/sum(abs(y_a)**2)), kind=rk)
+    call check(err < tol, 'the step for a solves its equation, '//trim(label), err)
+    err = real(sqrt(sum(abs(x_b - y_b)**2)/sum(abs(y_b)**2)), kind=rk)
+    call check(err < tol, 'the step for b solves its equation, '//trim(label), err)
+    err = real(sqrt(sum(abs(x_w - y_w)**2)/sum(abs(y_w)**2)), kind=rk)
+    call check(err < tol, 'the step for w solves its equation, '//trim(label), err)
+    err = real(abs(change/sqrt(sum(abs(dlog)**2)/(num_samples-1)) - 1.0_dp), kind=rk)
+    call check(err < tol, 'the size of the step is the spread of its change of ln ψ, '//trim(label), err)
+  end subroutine test_step
+
+  subroutine solve(O, dE, x, dlog)
+    !! Solves (S + δ) x = F by Cholesky factorization, where S and F are the covariances of the columns of O with each
+    !! other and with dE, and adds the change of ln ψ along x, for each sample, to dlog
+    complex(dp), intent(in)    :: O(:,:), dE(:)
+    complex(dp), intent(out)   :: x(:)
+    complex(dp), intent(inout) :: dlog(:)
+    complex(dp) :: D(size(O,1),size(O,2)), L(size(O,2),size(O,2))
+    integer     :: i, k, n
+
+    n = size(O,2)
+    do i = 1, n
+      D(:,i) = O(:,i) - sum(O(:,i))/size(O,1)
+    end do
+    L = matmul(conjg(transpose(D)), D)/(size(O,1)-1)
+    x = matmul(conjg(transpose(D)), dE)/(size(O,1)-1)
+    do i = 1, n
+      L(i,i) = L(i,i) + 1e-3_rk                                                      !! The shift δ of the program
+    end do
+
+    do i = 1, n
+      L(i,i) = sqrt(real(L(i,i), kind=dp) - sum(abs(L(i,1:i-1))**2))
+      do k = i+1, n
+        L(k,i) = (L(k,i) - sum(L(k,1:i-1)*conjg(L(i,1:i-1))))/L(i,i)
+      end do
+      x(i) = (x(i) - sum(L(i,1:i-1)*x(1:i-1)))/L(i,i)
+    end do
+    do i = n, 1, -1
+      x(i) = (x(i) - sum(conjg(L(i+1:n,i))*x(i+1:n)))/L(i,i)
+    end do
+    dlog = dlog + matmul(D, x)
+  end subroutine solve
 
 end program test_nnqs
