@@ -34,7 +34,10 @@ about two minutes on 16 cores.
 - Near the critical point, $B$ from $J$ to $1.2J$, the energy of the 64-spin chain is still 1% to 1.5% above the exact
   value. For $B$ from about $0.8J$ to $1.2J$, it can jump by a few percent from one epoch to the next
   ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
-- Longer disordered chains need more than 1000 epochs, as in 2.1.0.
+- Training can become unstable for disordered chains longer than 64 spins, in this version and in 2.1.0 alike. With 128
+  spins, 128 hidden units and four images at $B = 1.6J$, six of eight runs ended 3% to 26% above the exact energy, and
+  the other two 0.4% and 1.4% above it. More epochs don't help. This is also part of
+  [#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18).
 - The error bars don't account for the autocorrelation of the Markov chain. In the data here, the energies of successive
   epochs scatter up to 1.9 times as much as the error bars say, and up to 2.7 times near the critical point.
 
