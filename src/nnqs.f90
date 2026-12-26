@@ -562,7 +562,8 @@ module nnqs
     real(rk),    allocatable, dimension(:,:)   :: O_a                           !! Log derivatives with respect to a
     complex(rk), allocatable, dimension(:,:)   :: O_b                           !! Log derivatives with respect to b
     complex(rk), allocatable, dimension(:,:,:) :: O_w                           !! Log derivatives with respect to w
-    real(rk),    allocatable, dimension(:)     :: F_a, S_a                               !! Forces, SR matrix for a
+    real(rk),    allocatable, dimension(:)     :: y_a, S_a                      !! Solution, packed SR matrix for a
+    real(rk),    allocatable, dimension(:,:)   :: G_a                                          !! Full matrix for a
     complex(rk), allocatable, dimension(:)     :: F_b, S_b                               !! Forces, SR matrix for b
     complex(rk), allocatable, dimension(:,:)   :: F_w, S_w                               !! Forces, SR matrix for w
     complex(rk), allocatable, dimension(:)     :: dE                                     !! Centered local energies
@@ -580,7 +581,7 @@ module nnqs
     delta   = 1e-3_rk                                                                !! Set regularization parameter
 
     allocate(O_a(num_samples,n), O_b(num_samples,m), O_w(num_samples,m,n), log_change(num_samples))
-    allocate(F_a(n), F_b(m), F_w(m,n), S_a((n*(n+1))/2), S_b((m*(m+1))/2), S_w((m*(m+1))/2,n))
+    allocate(F_b(m), F_w(m,n), S_b((m*(m+1))/2), S_w((m*(m+1))/2,n))
 
     dE = e_loc - sum(e_loc)/num_samples                                                 !! Center the local energies
 
@@ -598,19 +599,34 @@ module nnqs
     !! End Logarithmic Derivatives ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    do concurrent (j = 1:n) shared(O_a, F_a, dE)
+    do concurrent (j = 1:n) shared(O_a)
       O_a(:,j) = O_a(:,j) - sum(O_a(:,j))/num_samples                         !! Center each column about its mean
-      F_a(j) = sum(O_a(:,j)*dE%re)*covar_norm                       !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
     end do
 
-    do concurrent (jj = 1:n, j = 1:n, j >= jj) shared(S_a, O_a) local(ind)
-      ind = n*(jj-1) - ((jj-2)*(jj-1))/2 + (j-jj) + 1                                      !! Packed index mapping
-      S_a(ind) = sum(O_a(:,j)*O_a(:,jj))*covar_norm                                                  !! Covariance
-      if (j == jj) S_a(ind) = S_a(ind) + delta                                  !! Add regularization to diagonals
+    if ( n <= num_samples ) then
+      G_a = matmul(transpose(O_a), O_a)*covar_norm                                                 !! Covariance S
+      y_a = matmul(dE%re, O_a)*covar_norm                              !! F(j) = Re⟨Δ∂_{a_j}^† ΔH⟩ for real a
+    else
+      !! S has a row for each spin, but its rank is below the number of samples. With the rows of X as the centered
+      !! samples, (X^T X + δ)^{-1} X^T y = X^T (X X^T + δ)^{-1} y, and the matrix on the right has a row for each sample.
+      G_a = matmul(O_a, transpose(O_a))*covar_norm
+      y_a = dE%re*covar_norm
+    end if
+
+    allocate(S_a((size(y_a)*(size(y_a)+1))/2))
+    ind = 1
+    do j = 1, size(y_a)
+      G_a(j,j) = G_a(j,j) + delta                                               !! Add regularization to diagonals
+      S_a(ind:ind+size(y_a)-j) = G_a(j:,j)                                                 !! Pack lower triangle
+      ind = ind + size(y_a)-j+1
     end do
 
-    x_a(:) = F_a
-    call ppsv(AP=S_a, x=x_a, uplo='L')                                     !! Stochastic reconfiguration x = S^{-1}F
+    call ppsv(AP=S_a, x=y_a, uplo='L')                                     !! Stochastic reconfiguration x = S^{-1}F
+    if ( n <= num_samples ) then
+      x_a(:) = y_a
+    else
+      x_a(:) = matmul(y_a, O_a)
+    end if
     !! End Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
