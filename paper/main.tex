@@ -43,7 +43,7 @@ transverse-field Ising chain maps onto free fermions, so every result is checked
 the ordered phase, chains of 1000 and 1024 spins end within 3 parts in $10^5$ of the exact ground-state energy, but so
 does the best product state, in which every spin is tilted on its own. The disordered phase is the harder test. There
 the product state is 5--7\% too high and a chain of 64 spins ends 0.1--0.5\% too high, while at and just above the
-critical field the error is still 1--1.6\%. An earlier version of our program stayed near the energy of the product
+critical field the error is still 1--1.5\%. An earlier version of our program stayed near the energy of the product
 state, which we noticed only by comparing with it. We also show how five small implementation errors, each easy to
 make, spoil the results, and how a variational energy below the exact ground-state energy exposes a broken sampler.
 The code and data are openly available.
@@ -77,7 +77,7 @@ evolution on quantum computers,\cite{mcardle2019,yuan2019} and the least-squares
 solvers for large networks.\cite{chen2024,rende2024} What we add is a self-contained, one-page account at the level
 of a first graduate course in quantum mechanics, which shows that SR is an ordinary least-squares problem. We apply
 it to the transverse-field Ising chain (Sec.~\ref{sec:model}), whose exact solution lets us judge every result, with
-a Fortran module of about 750 lines (Sec.~\ref{sec:implementation}).\codecite\ The results
+a Fortran module of about 900 lines (Sec.~\ref{sec:implementation}).\codecite\ The results
 (Sec.~\ref{sec:results}) include a trap: the network can stay near the best product
 state, whose energy deep in the ordered phase is almost exact.
 Section~\ref{sec:pitfalls} documents five implementation errors that we made and their measurable effects, and
@@ -370,10 +370,19 @@ full matrix. The left-hand side is the distance that the state moves (Sec.~\ref{
 standard deviation of the change of $\ln\psi_\alpha(s)$ over the samples, so it can be computed without forming $S$.
 In the ordered phase there is no limit, because the long early steps are what aligns the chain.
 
-\paragraph*{Numerical stability.}
-$\ln(1 + e^z)$ and $\varsigma(z)$ overflow for large $\Re z$. We evaluate them as $z + \ln(1 + e^{-z})$ and
-$1/(1 + e^{-z})$ when $\Re z > 0$. These forms can differ from the naive ones by multiples of $2\pi i$, which leave
-$\psi_\alpha$ unchanged. With this, single precision suffices: runs in double precision gave the same accuracy
+\paragraph*{Speed and numerical stability.}
+As written, Eq.~\eqref{eq:ratio} takes complex exponentials and logarithms for every hidden unit. The program uses the
+equivalent form
+\begin{equation}
+  \frac{\psi_\alpha(s^{(j)})}{\psi_\alpha(s)} = e^{a_j\sigma_j} \prod_{i=1}^m \Big[1 + \varsigma(\theta_i)
+  \big(e^{W_{ij}\sigma_j} - 1\big)\Big],
+  \label{eq:fast-ratio}
+\end{equation}
+whose exponentials depend only on the parameters and are computed once per epoch. When a flip is accepted, each
+$\varsigma(\theta_i)$ is multiplied by $e^{W_{ij}\sigma_j}$ and divided by its bracket in Eq.~\eqref{eq:fast-ratio}, so
+the Metropolis steps and the local energies need only basic arithmetic. $\varsigma(z)$ overflows for large $\Re z$, and
+so does $\ln(1 + e^z)$ if Eq.~\eqref{eq:ratio} is used as written. When $\Re z > 0$ we evaluate them as $1/(1 + e^{-z})$
+and $z + \ln(1 + e^{-z})$. With this, single precision suffices: runs in double precision gave the same accuracy
 (Sec.~\ref{sec:pitfalls}).
 
 \paragraph*{Parallel images.}
@@ -402,7 +411,7 @@ its error is $\sqrt{\sum_p \sigma_p^2}/P$. Without coarrays the same source buil
 Figure~\ref{fig:training} shows two runs deep in the ordered phase, $B/|J| = 0.2$: an antiferromagnet of $n = 1024$
 spins ($J = -0.5$) and a ferromagnet of $n = 1000$ spins ($J = 0.5$), both with $m = 64$ hidden units. Thanks to
 Eq.~\eqref{eq:stagger}, the network learns the ferromagnetic ground state in both cases. Both runs fall below 1\%
-error within 50 epochs, once the chain has ordered, and below 0.01\% within 250.
+error within 60 epochs, once the chain has ordered, and below 0.01\% after about 250 and 300 epochs.
 
 \begin{table}[b]
 \caption{Final energies of the antiferromagnet ($n = 1024$) and the ferromagnet ($n = 1000$) at $B = 0.1$, $|J| =
@@ -413,36 +422,38 @@ number in parentheses is the statistical error in the last digit, from a blockin
 \begin{tabular}{lcccc}
 $n$ & $E$ & $E_0$ & $(E - E_0)/|E_0|$ & $E_{\mathrm{p}}$ \\
 \hline
-1024 & $-516.6292(6)$ & $-516.6430$ & $2.7\times 10^{-5}$ & $-516.6299$ \\
-1000 & $-504.5098(6)$ & $-504.5227$ & $2.6\times 10^{-5}$ & $-504.5099$ \\
+1024 & $-516.6297(5)$ & $-516.6430$ & $2.6\times 10^{-5}$ & $-516.6299$ \\
+1000 & $-504.5098(9)$ & $-504.5227$ & $2.5\times 10^{-5}$ & $-504.5099$ \\
 \end{tabular}
 \end{ruledtabular}
 \end{table}
 
 Table~\ref{tab:long} gives the final energies. We average the energy over the last 128 epochs and estimate its error
 by blocking:\cite{flyvbjerg1989} we repeatedly average neighboring pairs of epochs and watch the standard error of
-the mean. Here the error stays flat as the blocks grow, which shows that successive epoch energies are uncorrelated.
-The remaining gap to $E_0$ is more than 20 times the error bar.
+the mean. For the antiferromagnet the error stays flat as the blocks grow, which shows that successive epoch energies
+are uncorrelated. For the ferromagnet it rises from 0.0005 for single epochs to 0.0009 for blocks of 32, although only
+four such blocks are left to estimate it from. Table~\ref{tab:long} quotes the largest value for each chain. The
+remaining gap to $E_0$ is more than 10 times the error bar.
 
 It is tempting to conclude that the network is accurate to three parts in $10^5$. But the best product state, a
 network without hidden units, has the same energy to within about one error bar. The variance of the local energy says
-the same without reference to $E_0$: $\mathrm{var}(\Eloc)/n \approx 2.3\times10^{-5}$ for both chains, against
+the same without reference to $E_0$: $\mathrm{var}(\Eloc)/n \approx 2.4\times10^{-5}$ for both chains, against
 $J^2(B/2J)^4 = 2.5\times10^{-5}$ for the product state. At $B/|J| = 0.2$ a very small error therefore does not show
 that the network has learned any correlations.
 
 Error bars deserve care. The per-epoch error printed by the program, $\sqrt{\mathrm{var}(\Eloc)/(PN_s)}$, treats the
-samples as independent. In the last 128 epochs it is about 0.0048, whereas the energies of successive epochs scatter
-with a standard deviation of 0.0058. Samples one sweep apart are thus correlated enough that the true scatter is
-about 20\% larger than the naive error.
+samples as independent. In the last 128 epochs it is about 0.0049, whereas the energies of successive epochs scatter
+with a standard deviation of 0.0056. Samples one sweep apart are thus correlated enough that the true scatter is
+about 15\% larger than the naive error.
 
 The spin correlations $\ev{\sigma^z_c\sigma^z_j}$ with the middle spin $c$, averaged over the same 128 epochs, agree
-with the exact correlations (supplementary material, Sec.~S2) to $4\times10^{-4}$ (ferromagnet) and $3\times10^{-4}$
+with the exact correlations (supplementary material, Sec.~S2) to $4\times10^{-4}$ (ferromagnet) and $8\times10^{-4}$
 (antiferromagnet), averaged over sites. At large distances both approach $m^2 = 0.98985$. The network breaks the
 $\mathbb{Z}_2$ symmetry of the chain and settles into one of the two ordered states, with about 99.74\% of spins down
 in the final samples. For $n \approx 1000$ the symmetric and broken states differ in energy by an exponentially small
 amount. Moreover, $\sigma^z_c\sigma^z_j$ is invariant under the symmetry, so its average is the same in both states.
 
-Each run took about 55 minutes on four images of an Intel Xeon w5-3435X, sharing the machine with other jobs.
+Each run took two minutes on four images of an Intel Xeon w5-3435X.
 
 \subsection{Across the quantum critical point}
 \label{sec:critical}
@@ -463,9 +474,9 @@ error is then below 0.05\%. From $B = 0.25$ on it does better, and in the disord
 ends 0.2\% above $E_0$, where the product state is 6.9\% above. From $B = 0.65$ to 0.95 its long-range correlation is
 zero to within 0.02, as it should be.
 
-The critical point remains hard. For $B = 0.5$--0.6 the error is 1.0--1.6\% and the network is still too ordered: at
-$B = 0.55$ its long-range correlation is 0.48, whereas the exact value is 0.02. At $B = 0.5$ and 0.55 the energy also
-jumps up by several percent from time to time and takes a few epochs to come back. We have not found the cause of
+The critical point remains hard. For $B = 0.5$--0.6 the error is 1.0--1.5\% and the network is still too ordered: at
+$B = 0.55$ its long-range correlation is 0.48, whereas the exact value is 0.02. For $B$ from 0.45 to 0.6 the energy also
+jumps up by a few percent from time to time and takes a few epochs to come back. We have not found the cause of
 these jumps.
 
 \subsection{The mean-field trap}
@@ -603,7 +614,7 @@ within the spread over seeds, for example 0.88\% against 0.89\% for $n = 12$, $B
 A final lesson concerns error bars. For $n = 12$ at $B = 0.1$, the final Monte Carlo energies of the 10 runs with
 every fix scatter 13 times more than the per-run error bar, but their exact energies scatter by only about one error
 bar. The excess is Monte Carlo noise that the naive error bar misses, most likely because samples one sweep apart are
-correlated. It is the effect behind the 20\% excess scatter of the long chains in Sec.~\ref{sec:results}, much
+correlated. It is the effect behind the 15\% excess scatter of the long chains in Sec.~\ref{sec:results}, much
 stronger here. Comparing independent runs, and for small systems the exact energy of the trained state, is a cheap
 way to catch it.
 

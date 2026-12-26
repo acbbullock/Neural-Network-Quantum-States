@@ -42,18 +42,26 @@ of the main text, and Table~\ref{tab:settings} gives its settings. The compariso
 of the implementation errors (Sec.~\ref{M-sec:pitfalls}) use a single image; all other results use four. The
 comparisons of the sign gauge, of $S$ and of the implementation errors were made with version 2.0.0 of the program,
 which has no step limit and starts from $a = c = 0$ and nearly uniform weights: $\Re W_{ij}$ is normal with mean
-$0.01$ and standard deviation $10^{-4}$, and $\Im W_{ij}$ with mean $-0.005$ and standard deviation $10^{-5}$.
+$0.01$ and standard deviation $10^{-4}$, and $\Im W_{ij}$ with mean $-0.005$ and standard deviation $10^{-5}$. The
+comparison of the initial weights was made before version 2.2.0, which takes the same steps with faster arithmetic.
 
 \paragraph*{Sampling.}
 Each image runs one Markov chain for the whole training, continuing from where the previous epoch left off. After
 each parameter update it takes $5n$ steps to re-equilibrate, and then records a sample after every sweep of $n$
-proposals. The vector $\theta(s)$ is cached and updated in $\mathcal{O}(m)$ operations per accepted flip, but it is
-recomputed from scratch after each parameter update.
+proposals. The vectors $\theta(s)$ and $\varsigma(\theta(s))$ are kept in memory and updated in $\mathcal{O}(m)$
+operations per accepted flip. $\theta$ is recomputed from scratch after each parameter update, and $\varsigma(\theta)$
+from $\theta$ before every sweep, so that rounding errors don't build up.
 
 \paragraph*{The SR step.}
 For each block, the program centers the sampled $O_k$ and $\Eloc$. It then forms the block of $S$ and $F$ with the
 unbiased normalization $1/(N_s-1)$, adds $\epsilon$ to the diagonal, and solves the Hermitian positive-definite
-system with LAPACK's packed-storage driver \texttt{ppsvx}. For $|B| \ge |J|$ the step $x$ is then shortened if needed.
+system with LAPACK's packed-storage driver \texttt{ppsv}. Two properties of the blocks save time and memory. First,
+$S$ for the visible biases has the form $X^{\mathsf T} X$, where $X$ has a row for each sample and a column for each
+spin. When $n > N_s$, the program uses $(X^{\mathsf T} X + \epsilon)^{-1} X^{\mathsf T} = X^{\mathsf T}
+(X X^{\mathsf T} + \epsilon)^{-1}$ and solves $N_s$ equations instead of $n$. Second, $\partial\ln\psi_\alpha/\partial
+W_{ij} = s_j\,\partial\ln\psi_\alpha/\partial c_i$ with $s_j \in \{0, 1\}$. The derivatives for $W$ therefore need not be
+stored, and the block of $S$ for spin $j$ follows from sums over only those samples in which $s_j$ takes its rarer
+value. For $|B| \ge |J|$ the step $x$ is then shortened if needed.
 The change of $\ln\psi_\alpha(s_i)$ per unit of $\dtau$ is $-\sum_k \Delta O_k(s_i)\,x_k$, up to a constant, and its
 standard deviation over the samples, $\sqrt{x^\dagger S x}$ with the full $S$, costs only $\mathcal{O}(N_s N_p)$
 operations. In the code the hidden biases are stored as $b = c^*$, so their update is conjugated.
