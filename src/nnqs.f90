@@ -4,7 +4,7 @@ module nnqs
   !! of the Ising spin model by representing the wave-functions ψ(s,α) as a type RestrictedBoltzmannMachine.
   !-------------------------------------------------------------------------------------------------------------------
   use, intrinsic :: iso_fortran_env, only: rk=>real32, ik=>int8, int64, compiler_version, compiler_options
-  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_support_underflow_control, ieee_set_underflow_mode
   use io_fortran_lib, only: echo, LF, str, to_file                                     !! I/O procedures and constants
   use nnqs_lapack, only: ppsvx                               !! Routine for solving linear systems with packed storage
   use nnqs_images, only: my_image, image_count, sum_images, sync_with_first                  !! Operations over images
@@ -122,6 +122,11 @@ module nnqs
       end if
     end if
     call sync_with_first()                                                    !! Other images wait for image 1
+
+    !! In long ordered chains, many derivatives of ln ψ and their products are too small for a normalized number.
+    !! Processors compute with such subnormal numbers very slowly, so they are set to zero. ifx does so by default,
+    !! and other compilers don't. The previous mode returns with the end of this procedure.
+    if ( ieee_support_underflow_control(1.0_rk) ) call ieee_set_underflow_mode(gradual=.false.)
 
     if ( ising_params(1) < 0.0_rk ) then                                          !! Check sign of coupling strength
       self%alignment = 'A'                                                          !! Anti-ferromagnetic if J < 0
