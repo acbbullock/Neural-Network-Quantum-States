@@ -2,9 +2,10 @@ program test_nnqs
   !-------------------------------------------------------------------------------------------------------------------
   !! Checks the building blocks of the optimization against independent calculations: the LAPACK interface against
   !! systems with known solutions, and the network's probability ratios and local energies against values computed
-  !! directly from ln ψ for random parameters.
+  !! directly from ln ψ for random parameters. The sampler is checked against the exact probabilities |ψ|^2 of a chain
+  !! small enough to enumerate.
   !-------------------------------------------------------------------------------------------------------------------
-  use, intrinsic :: iso_fortran_env, only: rk=>real32, ik=>int8, output_unit
+  use, intrinsic :: iso_fortran_env, only: rk=>real32, dp=>real64, ik=>int8, output_unit
   use nnqs, only: RestrictedBoltzmannMachine
   use nnqs_lapack, only: ppsvx
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -21,6 +22,9 @@ program test_nnqs
   call test_prob_ratio()
   call test_ising_energy()
   call test_large_parameters()
+  call test_sampler(n=6,  m=5,  num_samples=200000)
+  call test_sampler(n=40, m=37, num_samples=500)
+  call test_sampler_large_parameters()
 
   if ( failures > 0 ) then
     write(output_unit, '(i0,a)') failures, ' check(s) failed.'
@@ -193,5 +197,97 @@ program test_nnqs
     ok = (err < tol) .and. ieee_is_finite(p) .and. ieee_is_finite(energy%re) .and. ieee_is_finite(energy%im)
     call check(ok, 'large parameters give finite amplitudes, ratios and local energies', err)
   end subroutine test_large_parameters
+
+  subroutine sample(psi, n, B, samples, e_loc)
+    !! Runs the sampler of the training on psi, from a random configuration. As in training, the chain continues over
+    !! many calls with 250 samples each.
+    type(RestrictedBoltzmannMachine), intent(in) :: psi
+    integer,     intent(in)  :: n
+    real(rk),    intent(in)  :: B
+    integer(ik), intent(out), contiguous :: samples(:,:)
+    complex(rk), intent(out), contiguous :: e_loc(:)
+    integer, parameter :: batch = 250
+    integer(ik) :: start(n), part(min(batch, size(e_loc)),n)
+    real(rk)    :: corrs(n), energy, sqerr
+    integer     :: stat, k, last
+    character(len=1000) :: errmsg
+
+    call random_configuration(start)
+    do k = 1, size(e_loc), size(part, dim=1)
+      last = k + size(part, dim=1) - 1
+      call psi%sample_distribution(ising_params=[0.7_rk, B], start_sample=start, samples=part, e_loc=e_loc(k:last), &
+                                   corrs=corrs, energy=energy, sqerr=sqerr, stat=stat, errmsg=errmsg)
+      samples(k:last,:) = part
+    end do
+  end subroutine sample
+
+  subroutine test_sampler(n, m, num_samples)
+    !! The local energies that the sampler returns must be those of the samples it returns. If the chain is short, each
+    !! configuration must also come up as often as |ψ|^2 says. The total variation distance between the two
+    !! distributions is then only statistical, about 0.5 sqrt(2^n/num_samples) times the effect of autocorrelation.
+    integer, intent(in)  :: n, m, num_samples
+    real(rk), parameter  :: B = 0.3_rk
+    type(RestrictedBoltzmannMachine) :: psi
+    real(rk)    :: a(n), s_map(n), err, distance, limit
+    real(dp)    :: p(0:2**min(n,10)-1), counts(0:2**min(n,10)-1)
+    complex(rk) :: bias(m), w(m,n), softplus_theta(m), energy
+    integer(ik), allocatable :: samples(:,:)
+    complex(rk), allocatable :: e_loc(:)
+    integer(ik) :: s(n)
+    integer     :: k, c, j
+    character(len=16) :: label
+
+    allocate(samples(num_samples,n), e_loc(num_samples))
+    call random_machine(n, m, psi, a, bias, w)
+    if ( n > 10 ) then                                         !! Weights small enough that the long chain still moves
+      a = 0.2_rk*a; bias = 0.2_rk*bias; w = 0.2_rk*w
+      psi = RestrictedBoltzmannMachine(v_units=n, h_units=m, a=a, b=bias, w=w)
+    end if
+    call sample(psi, n, B, samples, e_loc)
+    write(label, '(i0,a,i0)') n, ' x ', m
+
+    err = 0.0_rk
+    do k = 1, num_samples, max(1, num_samples/500)
+      s = samples(k,:)
+      call psi%ising_energy(s=s, theta=conjg(bias) + matmul(w, real(s, kind=rk)), ising_params=[0.7_rk, B], &
+                            s_map=s_map, softplus_theta=softplus_theta, energy=energy)
+      err = max(err, abs(e_loc(k) - energy)/max(abs(energy), 1.0_rk))
+    end do
+    call check(err < tol, 'the sampler returns the local energies of its samples, '//trim(label), err)
+
+    err = real(count(samples(2:,:) /= samples(:num_samples-1,:)), kind=rk)/size(samples)        !! Fraction of changes
+    call check(err > 0.05_rk, 'the sampler moves between configurations, '//trim(label), err)
+
+    if ( n > 10 ) return
+    counts = 0.0_dp
+    do k = 1, num_samples
+      c = sum([(samples(k,j)*2**(j-1), j = 1, n)])
+      counts(c) = counts(c) + 1.0_dp/num_samples
+    end do
+    do c = 0, 2**n-1
+      s = [(int(ibits(c, j-1, 1), kind=ik), j = 1, n)]
+      p(c) = exp(2.0_dp*real(psi%log_amplitude(s), kind=dp))
+    end do
+    distance = real(0.5_dp*sum(abs(counts - p/sum(p))), kind=rk)
+    limit = 3.0_rk*0.5_rk*sqrt(real(2**n, kind=rk)/num_samples)
+    call check(distance < limit, 'the sampler visits every configuration as often as |ψ|^2 says, '//trim(label), &
+               distance)
+  end subroutine test_sampler
+
+  subroutine test_sampler_large_parameters()
+    !! The sampler must stay finite where exp(θ) overflows, like the procedures above
+    integer, parameter :: n = 6, m = 4
+    type(RestrictedBoltzmannMachine) :: psi
+    integer(ik) :: samples(200,n)
+    complex(rk) :: bias(m), w(m,n), e_loc(200)
+    real(rk)    :: a(n)
+
+    a = 0.1_rk; w = (0.01_rk, 0.02_rk)
+    bias = [(-200.0_rk, 0.3_rk), (200.0_rk, 0.6_rk), (-200.0_rk, 0.9_rk), (200.0_rk, 1.2_rk)]
+    psi = RestrictedBoltzmannMachine(v_units=n, h_units=m, a=a, b=bias, w=w)
+    call sample(psi, n, 0.3_rk, samples, e_loc)
+    call check(all(ieee_is_finite(e_loc%re)) .and. all(ieee_is_finite(e_loc%im)), &
+               'the sampler gives finite local energies for large parameters', 0.0_rk)
+  end subroutine test_sampler_large_parameters
 
 end program test_nnqs

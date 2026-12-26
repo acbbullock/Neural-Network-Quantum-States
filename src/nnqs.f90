@@ -30,8 +30,8 @@ module nnqs
       procedure, pass(self), public :: log_amplitude                                          !! ln ψ(s) for one s
       procedure, pass(self), public :: prob_ratio                           !! Probability ratio |ψ(s_2)/ψ(s_1)|^2
       procedure, pass(self), public :: ising_energy                                          !! Ising local energy
+      procedure, pass(self), public :: sample_distribution                      !! MCMC routine for sampling |ψ|^2
       procedure, pass(self)         :: init                                              !! Initialization routine
-      procedure, pass(self)         :: sample_distribution                      !! MCMC routine for sampling |ψ|^2
       procedure, pass(self)         :: propagate                        !! Routine for updating weights and biases
   end type RestrictedBoltzmannMachine
 
@@ -324,6 +324,15 @@ module nnqs
     !! One chain runs through the whole of training. Each call continues it from start_sample, takes 5n steps to
     !! re-equilibrate after the last parameter update, then records a sample after every sweep of n steps, and
     !! leaves the chain's last configuration in start_sample for the next call.
+    !!
+    !! Both the steps and the local energies need ψ(s')/ψ(s) for configurations s' that differ from s in one spin j.
+    !! With g_i = exp(θ_i)/(1 + exp(θ_i)), the derivative of ln ψ with respect to conjg(b_i), that ratio is
+    !!
+    !!   ψ(s')/ψ(s) = exp(±a_j) Π_i (1 + g_i d_ij),   d_ij = exp(±w_ij) - 1,
+    !!
+    !! with + for flipping s_j from 0 to 1 and - for 1 to 0. The exponentials depend on the parameters alone, so they
+    !! are computed once per call, and a step takes only multiplications. prob_ratio and ising_energy compute the same
+    !! quantities from ln ψ.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(in) :: self                              !! Distribution to be sampled
     real(rk),    contiguous, dimension(:),   intent(in)    :: ising_params                       !! Ising parameters
@@ -335,47 +344,46 @@ module nnqs
     integer,             intent(inout) :: stat                                                         !! Error stat
     character(len=1000), intent(inout) :: errmsg                                                    !! Error message
 
-    real(rk),    allocatable, dimension(:) :: s_map                                                 !! Storage array
-    integer(ik), allocatable, dimension(:) :: s_prop, s                                     !! Sample storage arrays
-    complex(rk), allocatable, dimension(:) :: theta, theta2, softplus_theta                        !! Storage arrays
+    integer(ik), allocatable, dimension(:)     :: s                                          !! Sample storage array
+    complex(rk), allocatable, dimension(:)     :: theta, g                              !! θ = b + ws and sigmoid(θ)
+    real(rk),    allocatable, dimension(:,:)   :: exp_a                           !! exp(±a_j) for s_j = 0 and s_j = 1
+    complex(rk), allocatable, dimension(:,:,:) :: d                        !! exp(±w_ij) - 1 for s_j = 0 and s_j = 1
+    real(rk),    allocatable, dimension(:,:)   :: r                                     !! Random numbers for a sweep
 
-    real(rk) :: acc_prob, r                                                            !! M-H acceptance probability
-    integer  :: n, m, num_samples                                           !! Number of spins, hidden units, samples
-    integer  :: k, step, rind                                                        !! Loop variables, random index
+    integer :: n, m, num_samples                                            !! Number of spins, hidden units, samples
+    integer :: k, step                                                                              !! Loop variables
 
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
     num_samples = size(samples, dim=1)                                               !! Number of samples to produce
 
     !! Allocate local work arrays:
-    allocate(s_map(n), source=0.0_rk, stat=stat, errmsg=errmsg)
+    allocate(s(n), source=0_ik, stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
-    allocate(s_prop(n), s(n), source=0_ik, stat=stat, errmsg=errmsg)
+    allocate(theta(m), g(m), d(m,n,0:1), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
-    allocate(theta(m), theta2(m), softplus_theta(m), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
+    allocate(exp_a(n,0:1), r(2,n), source=0.0_rk, stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
     s(:) = start_sample                                                         !! Continue the chain where it ended
-    s_prop(:) = s                                                                          !! Copy for the proposals
     theta(:) = conjg(self%b) + matmul(self%w, real(s, kind=rk))              !! θ for the current parameters and s
 
+    exp_a(:,0) = exp(self%a);         exp_a(:,1) = exp(-self%a)                    !! Factors for flipping each spin
+    d(:,:,0) = exp(self%w) - 1.0_rk;  d(:,:,1) = exp(-self%w) - 1.0_rk
+
     !! Thermalization ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    thermalize: do step = 1, 5*n
-      call metropolis_step()
+    thermalize: do step = 1, 5
+      call sweep()
     end do thermalize
     !! End thermalization
 
     !! Stationary sampling ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     stationary_sampling: do k = 1, num_samples
-      sweep: do step = 1, n                                                       !! One sweep between samples
-        call metropolis_step()
-      end do sweep
-
+      call sweep()                                                                !! One sweep between samples
       samples(k,:) = s                                                                !! Transfer sample to output
-      call self%ising_energy( s=s, theta=theta, ising_params=ising_params, s_map=s_map, &    !! Local energy of s
-                  softplus_theta=softplus_theta, energy=e_loc(k) )
+      e_loc(k) = local_energy()                                                               !! Local energy of s
     end do stationary_sampling
     !! End stationary sampling ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -387,21 +395,79 @@ module nnqs
 
     contains
 
-      impure subroutine metropolis_step()
-        !! Propose flipping one spin at random, and accept with probability min(1, |ψ(s_prop)/ψ(s)|^2)
-        call random_number(r); rind = floor(n*r) + 1                                    !! Generate random index
-        s_prop(rind) = 1_ik - s_prop(rind)                                          !! Flip spin at random index
-        call self%prob_ratio(ind=rind, s1=s, s2=s_prop, theta1=theta, theta2=theta2, p=acc_prob)        !! Acc p
+      impure subroutine sweep()
+        !! n steps, each proposing to flip one spin at random. The flip from s to s' is accepted with probability
+        !! min(1, |ψ(s')/ψ(s)|^2).
+        complex(rk) :: ratio                                                                        !! ψ(s')/ψ(s)
+        integer     :: t, j, s_j                                     !! Loop variable, random index, spin at index
 
         call random_number(r)                                       !! Sample from uniform distribution on [0,1)
-        if ( r < acc_prob ) then                                                     !! M-H acceptance criterion
-          theta(:) = theta2                                                           !! θ for the flipped sample
-          s(rind) = s_prop(rind)                                                              !! Update sample
-        else
-          s_prop(rind) = 1_ik - s_prop(rind)                                                   !! Reverse flip
-        end if
-      end subroutine metropolis_step
+        g(:) = sigmoid(theta)                              !! Start afresh, so that rounding errors don't build up
+
+        do t = 1, n
+          j = floor(n*r(1,t)) + 1; s_j = s(j)                                             !! Generate random index
+          ratio = exp_a(j,s_j)*flip_ratio(g, d(:,j,s_j))
+
+          if ( r(2,t) < ratio%re**2 + ratio%im**2 ) then                              !! M-H acceptance criterion
+            theta(:) = theta + (1 - 2*s_j)*self%w(:,j)                                !! θ for the flipped sample
+            g(:) = g*(1.0_rk + d(:,j,s_j))/(1.0_rk + g*d(:,j,s_j))                     !! sigmoid(θ) for the new θ
+            s(j) = 1_ik - s(j)                                                                    !! Update sample
+          end if
+        end do
+      end subroutine sweep
+
+      pure complex(rk) function local_energy()
+        !! Local energy of s, as in ising_energy, with the ratios ψ(s')/ψ(s) from the factors above. Like there, the
+        !! signs of J and B are left out.
+        integer :: j
+
+        local_energy = (0.0_rk,0.0_rk)
+        do j = 1, n
+          local_energy = local_energy + exp_a(j,s(j))*flip_ratio(g, d(:,j,s(j)))
+        end do
+        local_energy = -abs(ising_params(2))*local_energy &
+                       -abs(ising_params(1))*sum( (1.0_rk - 2.0_rk*s(1:n-1))*(1.0_rk - 2.0_rk*s(2:n)) )
+      end function local_energy
   end subroutine sample_distribution
+
+  pure recursive complex(rk) function flip_ratio(g, d) result(ratio)
+    !---------------------------------------------------------------------------------------------------------------
+    !! The product Π_i (1 + g_i d_i) over the hidden units
+    !!
+    !! Compilers don't reorder a product on their own, which leaves it to be computed one factor at a time. Here it is
+    !! split into independent products over every 16th factor, which vector instructions compute side by side. They
+    !! are then multiplied in pairs until one is left. The real and imaginary parts are written out for the same reason.
+    !---------------------------------------------------------------------------------------------------------------
+    complex(rk), contiguous, dimension(:), intent(in) :: g, d                                    !! g_i and d_i above
+
+    integer, parameter :: lanes = 16                              !! Number of independent products, a power of two
+    real(rk) :: re(lanes), im(lanes), f_re, f_im, tmp                     !! Products, factor, temporary real part
+    integer  :: i, l, width                                              !! Loop variables, number of products left
+
+    re = 1.0_rk; im = 0.0_rk
+
+    do i = 0, size(g)-1, lanes
+      do l = 1, min(lanes, size(g)-i)
+        f_re = 1.0_rk + g(i+l)%re*d(i+l)%re - g(i+l)%im*d(i+l)%im
+        f_im =          g(i+l)%re*d(i+l)%im + g(i+l)%im*d(i+l)%re
+        tmp   = re(l)*f_re - im(l)*f_im
+        im(l) = re(l)*f_im + im(l)*f_re
+        re(l) = tmp
+      end do
+    end do
+
+    width = lanes/2
+    do while ( width >= 1 )
+      do l = 1, width
+        tmp   = re(l)*re(l+width) - im(l)*im(l+width)
+        im(l) = re(l)*im(l+width) + im(l)*re(l+width)
+        re(l) = tmp
+      end do
+      width = width/2
+    end do
+
+    ratio = cmplx(re(1), im(1), kind=rk)
+  end function flip_ratio
 
   pure recursive subroutine prob_ratio(self, ind, s1, s2, theta1, theta2, p)
     !---------------------------------------------------------------------------------------------------------------
