@@ -7,7 +7,7 @@ program test_nnqs
   !-------------------------------------------------------------------------------------------------------------------
   use, intrinsic :: iso_fortran_env, only: rk=>real32, dp=>real64, ik=>int8, output_unit
   use nnqs, only: RestrictedBoltzmannMachine
-  use nnqs_lapack, only: ppsvx
+  use nnqs_lapack, only: ppsv
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none (type,external)
 
@@ -17,8 +17,8 @@ program test_nnqs
   failures = 0
   call random_init(repeatable=.true., image_distinct=.true.)
 
-  call test_ppsvx_real()
-  call test_ppsvx_complex()
+  call test_ppsv_real()
+  call test_ppsv_complex()
   call test_prob_ratio()
   call test_ising_energy()
   call test_large_parameters()
@@ -56,39 +56,39 @@ program test_nnqs
     packed = i + ((j-1)*(2*n-j))/2
   end function packed
 
-  subroutine test_ppsvx_real()
+  subroutine test_ppsv_real()
     integer, parameter :: n = 7
-    real(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), b(n), x(n), err
+    real(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n), err
     integer  :: i, j
 
     call random_number(m); call random_number(x_true)
     a = matmul(transpose(m), m)
     do i = 1, n; a(i,i) = a(i,i) + 1.0_rk; end do                                    !! Symmetric positive definite
-    b = matmul(a, x_true)
+    x = matmul(a, x_true)
     do j = 1, n; do i = j, n; ap(packed(i,j,n)) = a(i,j); end do; end do
 
-    call ppsvx(AP=ap, b=b, x=x, uplo='L', fact='E')
+    call ppsv(AP=ap, x=x, uplo='L')
     err = norm2(x - x_true)/norm2(x_true)
-    call check(err < tol, 'ppsvx solves a real symmetric positive definite system', err)
-  end subroutine test_ppsvx_real
+    call check(err < tol, 'ppsv solves a real symmetric positive definite system', err)
+  end subroutine test_ppsv_real
 
-  subroutine test_ppsvx_complex()
+  subroutine test_ppsv_complex()
     integer, parameter :: n = 7
     real(rk)    :: re(n,n), im(n,n), xr(n), xi(n), err
-    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), b(n), x(n)
+    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n)
     integer     :: i, j
 
     call random_number(re); call random_number(im); m = cmplx(re, im, kind=rk)
     call random_number(xr); call random_number(xi); x_true = cmplx(xr, xi, kind=rk)
     a = matmul(conjg(transpose(m)), m)
     do i = 1, n; a(i,i) = a(i,i) + 1.0_rk; end do                                  !! Hermitian positive definite
-    b = matmul(a, x_true)
+    x = matmul(a, x_true)
     do j = 1, n; do i = j, n; ap(packed(i,j,n)) = a(i,j); end do; end do
 
-    call ppsvx(AP=ap, b=b, x=x, uplo='L', fact='E')
+    call ppsv(AP=ap, x=x, uplo='L')
     err = sqrt(sum(abs(x - x_true)**2)/sum(abs(x_true)**2))
-    call check(err < tol, 'ppsvx solves a complex Hermitian positive definite system', err)
-  end subroutine test_ppsvx_complex
+    call check(err < tol, 'ppsv solves a complex Hermitian positive definite system', err)
+  end subroutine test_ppsv_complex
 
   subroutine random_machine(n, m, psi, a, b, w)
     !! A machine with parameters drawn uniformly from [-0.5, 0.5), real and imaginary parts alike

@@ -6,7 +6,7 @@ module nnqs
   use, intrinsic :: iso_fortran_env, only: rk=>real32, ik=>int8, int64, compiler_version, compiler_options
   use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_support_underflow_control, ieee_set_underflow_mode
   use io_fortran_lib, only: echo, LF, str, to_file                                     !! I/O procedures and constants
-  use nnqs_lapack, only: ppsvx                               !! Routine for solving linear systems with packed storage
+  use nnqs_lapack, only: ppsv                                !! Routine for solving linear systems with packed storage
   use nnqs_images, only: my_image, image_count, sum_images, sync_with_first                  !! Operations over images
   implicit none (type,external)                                                     !! No implicit types or interfaces
   private                             !! All objects in scope are inaccessible outside of scope unless declared public
@@ -609,7 +609,8 @@ module nnqs
       if (j == jj) S_a(ind) = S_a(ind) + delta                                  !! Add regularization to diagonals
     end do
 
-    call ppsvx(AP=S_a, b=F_a, x=x_a, uplo='L', fact='E')                   !! Stochastic reconfiguration x = S^{-1}F
+    x_a(:) = F_a
+    call ppsv(AP=S_a, x=x_a, uplo='L')                                     !! Stochastic reconfiguration x = S^{-1}F
     !! End Solve for a ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -624,7 +625,8 @@ module nnqs
       if (i == ii) S_b(ind) = S_b(ind)%re + delta                               !! Add regularization to diagonals
     end do
 
-    call ppsvx(AP=S_b, b=F_b, x=x_b, uplo='L', fact='E')                   !! Stochastic reconfiguration x = S^{-1}F
+    x_b(:) = F_b
+    call ppsv(AP=S_b, x=x_b, uplo='L')                                     !! Stochastic reconfiguration x = S^{-1}F
     !! End Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -640,7 +642,8 @@ module nnqs
     end do
 
     do j = 1, n
-      call ppsvx(AP=S_w(:,j), b=F_w(:,j), x=x_w(:,j), uplo='L', fact='E')       !! Stochastic reconfig x = S^{-1}F
+      x_w(:,j) = F_w(:,j)
+      call ppsv(AP=S_w(:,j), x=x_w(:,j), uplo='L')                         !! Stochastic reconfiguration x = S^{-1}F
     end do
     !! End Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
