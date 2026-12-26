@@ -623,7 +623,7 @@ Training doesn't call `log_amplitude`, `prob_ratio` and `ising_energy`.
 They evaluate a given network directly from $\ln \psi$, and the tests
 compare the faster calculations below with them.
 
-Most of the time in training goes into ratios
+Training needs a great many ratios
 $\psi(s',\alpha)/\psi(s,\alpha)$ for configurations $s'$ that differ
 from $s$ in a single spin $j$. Each step of the Markov chain needs one,
 and each local energy needs $n$. With $\theta_i = b_i^\* + \sum_j w_{ij}

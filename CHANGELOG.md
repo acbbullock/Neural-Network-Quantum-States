@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.2.0] - 2026-12-25
+
+Training is 7 to 52 times faster, depending on the compiler and the chain, and as accurate as before. The README's
+1024-spin chain takes two minutes on four images instead of 38, and `data/generate.sh` trains everything in `data` in
+about two minutes on 16 cores.
+
+### Added
+
+- `energies_*.csv` has two new columns: the variance of the local energy, which is zero for an exact eigenstate, and the
+  imaginary time.
+- `network_*.npz` holds the trained network. NumPy reads it, and `RestrictedBoltzmannMachine` takes its arrays back.
+- The README has a Results section. It compares the network with exact correlations and with all 4,096 probabilities of a
+  12-spin chain, and shows the variance during training. The learning curve also shows the average order.
+- `sample_distribution` and `reconfiguration_step` are public. New tests compare the sampler with the exact
+  probabilities of a small chain, and the optimization step with double precision.
+
+### Changed
+
+- The Markov chain and the local energies need no exponentials or logarithms for each flipped spin, only
+  multiplications. With ifx, those functions took about 80% of the time.
+- The step for the weights no longer stores their derivatives for every sample. For 1024 spins and 64 hidden units, an
+  image needs 31 MB of memory instead of 158 MB. The step's rounding errors are also smaller.
+- When there are fewer samples than spins, the step for the visible biases is solved with one equation per sample instead
+  of one per spin.
+- The linear systems are solved with LAPACK's `ppsv` instead of its expert driver `ppsvx`.
+- Subnormal numbers are set to zero during training. gfortran and flang computed with them very slowly.
+- The data and figures are regenerated. The long chains end 0.003% above the exact energy, as before.
+- IO-Fortran-Library is upgraded to 2.4.0.
+
+### Known issues
+
+- Near the critical point, $B$ from $J$ to $1.2J$, the energy of the 64-spin chain is still 1% to 1.5% above the exact
+  value. For $B$ from about $0.8J$ to $1.2J$, it can jump by a few percent from one epoch to the next
+  ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
+- Training can become unstable for disordered chains longer than 64 spins, in this version and in 2.1.0 alike. With 128
+  spins, 128 hidden units and four images at $B = 1.6J$, six of eight runs ended 3% to 26% above the exact energy, and
+  the other two 0.4% and 1.4% above it. More epochs don't help. This is also part of
+  [#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18).
+- The error bars don't account for the autocorrelation of the Markov chain. In the data here, the energies of successive
+  epochs scatter up to 1.9 times as much as the error bars say, and up to 2.7 times near the critical point.
+
 ## [2.1.0] - 2026-12-21
 
 The network now learns the disordered phase of a 64-spin chain. For $B$ from $1.3J$ to $1.9J$, its energy ends 0.1% to

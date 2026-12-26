@@ -12,9 +12,9 @@ authors:
     orcid: "https://orcid.org/0009-0009-5129-5260"
   - given-names: "Andrew"
     family-names: "Wasserbeck"
-version: "2.1.0"
+version: "2.2.0"
 doi: 10.5281/zenodo.24154188
-date-released: "2026-12-21"
+date-released: "2026-12-25"
 license: MIT
 repository-code: "https://github.com/acbbullock/Neural-Network-Quantum-States"
 keywords:
