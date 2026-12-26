@@ -2,11 +2,12 @@ program test_nnqs
   !-------------------------------------------------------------------------------------------------------------------
   !! Checks the building blocks of the optimization against independent calculations: the LAPACK interface against
   !! systems with known solutions, and the network's probability ratios and local energies against values computed
-  !! directly from ln ψ for random parameters.
+  !! directly from ln ψ for random parameters. The sampler is checked against the exact probabilities |ψ|^2 of a chain
+  !! small enough to enumerate, and the optimization step against the same formulas in double precision.
   !-------------------------------------------------------------------------------------------------------------------
-  use, intrinsic :: iso_fortran_env, only: rk=>real32, ik=>int8, output_unit
+  use, intrinsic :: iso_fortran_env, only: rk=>real32, dp=>real64, ik=>int8, output_unit
   use nnqs, only: RestrictedBoltzmannMachine
-  use nnqs_lapack, only: ppsvx
+  use nnqs_lapack, only: ppsv
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none (type,external)
 
@@ -16,11 +17,17 @@ program test_nnqs
   failures = 0
   call random_init(repeatable=.true., image_distinct=.true.)
 
-  call test_ppsvx_real()
-  call test_ppsvx_complex()
+  call test_ppsv_real()
+  call test_ppsv_complex()
   call test_prob_ratio()
   call test_ising_energy()
   call test_large_parameters()
+  call test_sampler(n=6,  m=5,  num_samples=200000)
+  call test_sampler(n=40, m=37, num_samples=500)
+  call test_sampler_large_parameters()
+  call test_step(n=12, m=9,  num_samples=100, order=0.5_rk, offset=0.0_rk)
+  call test_step(n=30, m=8,  num_samples=100, order=0.98_rk, offset=-500.0_rk)
+  call test_step(n=70, m=20, num_samples=50,  order=0.98_rk, offset=-500.0_rk)
 
   if ( failures > 0 ) then
     write(output_unit, '(i0,a)') failures, ' check(s) failed.'
@@ -49,39 +56,39 @@ program test_nnqs
     packed = i + ((j-1)*(2*n-j))/2
   end function packed
 
-  subroutine test_ppsvx_real()
+  subroutine test_ppsv_real()
     integer, parameter :: n = 7
-    real(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), b(n), x(n), err
+    real(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n), err
     integer  :: i, j
 
     call random_number(m); call random_number(x_true)
     a = matmul(transpose(m), m)
     do i = 1, n; a(i,i) = a(i,i) + 1.0_rk; end do                                    !! Symmetric positive definite
-    b = matmul(a, x_true)
+    x = matmul(a, x_true)
     do j = 1, n; do i = j, n; ap(packed(i,j,n)) = a(i,j); end do; end do
 
-    call ppsvx(AP=ap, b=b, x=x, uplo='L', fact='E')
+    call ppsv(AP=ap, x=x, uplo='L')
     err = norm2(x - x_true)/norm2(x_true)
-    call check(err < tol, 'ppsvx solves a real symmetric positive definite system', err)
-  end subroutine test_ppsvx_real
+    call check(err < tol, 'ppsv solves a real symmetric positive definite system', err)
+  end subroutine test_ppsv_real
 
-  subroutine test_ppsvx_complex()
+  subroutine test_ppsv_complex()
     integer, parameter :: n = 7
     real(rk)    :: re(n,n), im(n,n), xr(n), xi(n), err
-    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), b(n), x(n)
+    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n)
     integer     :: i, j
 
     call random_number(re); call random_number(im); m = cmplx(re, im, kind=rk)
     call random_number(xr); call random_number(xi); x_true = cmplx(xr, xi, kind=rk)
     a = matmul(conjg(transpose(m)), m)
     do i = 1, n; a(i,i) = a(i,i) + 1.0_rk; end do                                  !! Hermitian positive definite
-    b = matmul(a, x_true)
+    x = matmul(a, x_true)
     do j = 1, n; do i = j, n; ap(packed(i,j,n)) = a(i,j); end do; end do
 
-    call ppsvx(AP=ap, b=b, x=x, uplo='L', fact='E')
+    call ppsv(AP=ap, x=x, uplo='L')
     err = sqrt(sum(abs(x - x_true)**2)/sum(abs(x_true)**2))
-    call check(err < tol, 'ppsvx solves a complex Hermitian positive definite system', err)
-  end subroutine test_ppsvx_complex
+    call check(err < tol, 'ppsv solves a complex Hermitian positive definite system', err)
+  end subroutine test_ppsv_complex
 
   subroutine random_machine(n, m, psi, a, b, w)
     !! A machine with parameters drawn uniformly from [-0.5, 0.5), real and imaginary parts alike
@@ -193,5 +200,174 @@ program test_nnqs
     ok = (err < tol) .and. ieee_is_finite(p) .and. ieee_is_finite(energy%re) .and. ieee_is_finite(energy%im)
     call check(ok, 'large parameters give finite amplitudes, ratios and local energies', err)
   end subroutine test_large_parameters
+
+  subroutine sample(psi, n, B, samples, e_loc)
+    !! Runs the sampler of the training on psi, from a random configuration. As in training, the chain continues over
+    !! many calls with 250 samples each.
+    type(RestrictedBoltzmannMachine), intent(in) :: psi
+    integer,     intent(in)  :: n
+    real(rk),    intent(in)  :: B
+    integer(ik), intent(out), contiguous :: samples(:,:)
+    complex(rk), intent(out), contiguous :: e_loc(:)
+    integer, parameter :: batch = 250
+    integer(ik) :: start(n), part(min(batch, size(e_loc)),n)
+    real(rk)    :: corrs(n), energy, sqerr
+    integer     :: stat, k, last
+    character(len=1000) :: errmsg
+
+    call random_configuration(start)
+    do k = 1, size(e_loc), size(part, dim=1)
+      last = k + size(part, dim=1) - 1
+      call psi%sample_distribution(ising_params=[0.7_rk, B], start_sample=start, samples=part, e_loc=e_loc(k:last), &
+                                   corrs=corrs, energy=energy, sqerr=sqerr, stat=stat, errmsg=errmsg)
+      samples(k:last,:) = part
+    end do
+  end subroutine sample
+
+  subroutine test_sampler(n, m, num_samples)
+    !! The local energies that the sampler returns must be those of the samples it returns. If the chain is short, each
+    !! configuration must also come up as often as |ψ|^2 says. The total variation distance between the two
+    !! distributions is then only statistical, about 0.5 sqrt(2^n/num_samples) times the effect of autocorrelation.
+    integer, intent(in)  :: n, m, num_samples
+    real(rk), parameter  :: B = 0.3_rk
+    type(RestrictedBoltzmannMachine) :: psi
+    real(rk)    :: a(n), s_map(n), err, distance, limit
+    real(dp)    :: p(0:2**min(n,10)-1), counts(0:2**min(n,10)-1)
+    complex(rk) :: bias(m), w(m,n), softplus_theta(m), energy
+    integer(ik), allocatable :: samples(:,:)
+    complex(rk), allocatable :: e_loc(:)
+    integer(ik) :: s(n)
+    integer     :: k, c, j
+    character(len=16) :: label
+
+    allocate(samples(num_samples,n), e_loc(num_samples))
+    call random_machine(n, m, psi, a, bias, w)
+    if ( n > 10 ) then                                         !! Weights small enough that the long chain still moves
+      a = 0.2_rk*a; bias = 0.2_rk*bias; w = 0.2_rk*w
+      psi = RestrictedBoltzmannMachine(v_units=n, h_units=m, a=a, b=bias, w=w)
+    end if
+    call sample(psi, n, B, samples, e_loc)
+    write(label, '(i0,a,i0)') n, ' x ', m
+
+    err = 0.0_rk
+    do k = 1, num_samples, max(1, num_samples/500)
+      s = samples(k,:)
+      call psi%ising_energy(s=s, theta=conjg(bias) + matmul(w, real(s, kind=rk)), ising_params=[0.7_rk, B], &
+                            s_map=s_map, softplus_theta=softplus_theta, energy=energy)
+      err = max(err, abs(e_loc(k) - energy)/max(abs(energy), 1.0_rk))
+    end do
+    call check(err < tol, 'the sampler returns the local energies of its samples, '//trim(label), err)
+
+    err = real(count(samples(2:,:) /= samples(:num_samples-1,:)), kind=rk)/size(samples)        !! Fraction of changes
+    call check(err > 0.05_rk, 'the sampler moves between configurations, '//trim(label), err)
+
+    if ( n > 10 ) return
+    counts = 0.0_dp
+    do k = 1, num_samples
+      c = sum([(samples(k,j)*2**(j-1), j = 1, n)])
+      counts(c) = counts(c) + 1.0_dp/num_samples
+    end do
+    do c = 0, 2**n-1
+      s = [(int(ibits(c, j-1, 1), kind=ik), j = 1, n)]
+      p(c) = exp(2.0_dp*real(psi%log_amplitude(s), kind=dp))
+    end do
+    distance = real(0.5_dp*sum(abs(counts - p/sum(p))), kind=rk)
+    limit = 3.0_rk*0.5_rk*sqrt(real(2**n, kind=rk)/num_samples)
+    call check(distance < limit, 'the sampler visits every configuration as often as |ψ|^2 says, '//trim(label), &
+               distance)
+  end subroutine test_sampler
+
+  subroutine test_sampler_large_parameters()
+    !! The sampler must stay finite where exp(θ) overflows, like the procedures above
+    integer, parameter :: n = 6, m = 4
+    type(RestrictedBoltzmannMachine) :: psi
+    integer(ik) :: samples(200,n)
+    complex(rk) :: bias(m), w(m,n), e_loc(200)
+    real(rk)    :: a(n)
+
+    a = 0.1_rk; w = (0.01_rk, 0.02_rk)
+    bias = [(-200.0_rk, 0.3_rk), (200.0_rk, 0.6_rk), (-200.0_rk, 0.9_rk), (200.0_rk, 1.2_rk)]
+    psi = RestrictedBoltzmannMachine(v_units=n, h_units=m, a=a, b=bias, w=w)
+    call sample(psi, n, 0.3_rk, samples, e_loc)
+    call check(all(ieee_is_finite(e_loc%re)) .and. all(ieee_is_finite(e_loc%im)), &
+               'the sampler gives finite local energies for large parameters', 0.0_rk)
+  end subroutine test_sampler_large_parameters
+
+  subroutine test_step(n, m, num_samples, order, offset)
+    !! The step x = (S + δ)^{-1} F of each parameter block against its definition, in double precision and with every
+    !! logarithmic derivative stored. `order` is the probability that s_j = 1. Late in training nearly all spins are
+    !! alike and the local energies are large compared with their spread, here through `offset`. The step then depends on
+    !! small differences between large numbers, and an error in them is divided by the small shift δ.
+    integer,  intent(in) :: n, m, num_samples
+    real(rk), intent(in) :: order, offset
+    type(RestrictedBoltzmannMachine) :: psi
+    real(rk)    :: a(n), x_a(n), r(num_samples,n), e(num_samples,2), change, err
+    complex(rk) :: b(m), w(m,n), x_b(m), x_w(m,n), e_loc(num_samples)
+    integer(ik) :: samples(num_samples,n)
+    complex(dp) :: theta(num_samples,m), O_b(num_samples,m), dE(num_samples), y_a(n), y_b(m), y_w(m,n), dlog(num_samples)
+    integer     :: i, j
+    character(len=60) :: label
+
+    call random_machine(n, m, psi, a, b, w)
+    call random_number(r); call random_number(e)
+    samples = merge(1_ik, 0_ik, r < order)
+    e_loc = cmplx(offset + e(:,1), e(:,2) - 0.5_rk, kind=rk)
+    call psi%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
+
+    dE = e_loc; dE = dE - sum(dE)/num_samples
+    do i = 1, m
+      theta(:,i) = conjg(b(i)) + matmul(real(samples, kind=dp), cmplx(w(i,:), kind=dp))
+    end do
+    O_b = exp(theta)/(1.0_dp + exp(theta))
+
+    dlog = (0.0_dp,0.0_dp)
+    call solve(cmplx(samples, kind=dp), cmplx(dE%re, kind=dp), y_a, dlog)
+    call solve(O_b, dE, y_b, dlog)
+    do j = 1, n
+      call solve(spread(cmplx(samples(:,j), kind=dp), 2, m)*O_b, dE, y_w(:,j), dlog)
+    end do
+
+    write(label, '(i0,a,i0,a,i0,a)') n, ' x ', m, ', ', num_samples, ' samples'
+    err = real(sqrt(sum(abs(x_a - y_a)**2)/sum(abs(y_a)**2)), kind=rk)
+    call check(err < tol, 'the step for a solves its equation, '//trim(label), err)
+    err = real(sqrt(sum(abs(x_b - y_b)**2)/sum(abs(y_b)**2)), kind=rk)
+    call check(err < tol, 'the step for b solves its equation, '//trim(label), err)
+    err = real(sqrt(sum(abs(x_w - y_w)**2)/sum(abs(y_w)**2)), kind=rk)
+    call check(err < tol, 'the step for w solves its equation, '//trim(label), err)
+    err = real(abs(change/sqrt(sum(abs(dlog)**2)/(num_samples-1)) - 1.0_dp), kind=rk)
+    call check(err < tol, 'the size of the step is the spread of its change of ln ψ, '//trim(label), err)
+  end subroutine test_step
+
+  subroutine solve(O, dE, x, dlog)
+    !! Solves (S + δ) x = F by Cholesky factorization, where S and F are the covariances of the columns of O with each
+    !! other and with dE, and adds the change of ln ψ along x, for each sample, to dlog
+    complex(dp), intent(in)    :: O(:,:), dE(:)
+    complex(dp), intent(out)   :: x(:)
+    complex(dp), intent(inout) :: dlog(:)
+    complex(dp) :: D(size(O,1),size(O,2)), L(size(O,2),size(O,2))
+    integer     :: i, k, n
+
+    n = size(O,2)
+    do i = 1, n
+      D(:,i) = O(:,i) - sum(O(:,i))/size(O,1)
+    end do
+    L = matmul(conjg(transpose(D)), D)/(size(O,1)-1)
+    x = matmul(conjg(transpose(D)), dE)/(size(O,1)-1)
+    do i = 1, n
+      L(i,i) = L(i,i) + 1e-3_rk                                                      !! The shift δ of the program
+    end do
+
+    do i = 1, n
+      L(i,i) = sqrt(real(L(i,i), kind=dp) - sum(abs(L(i,1:i-1))**2))
+      do k = i+1, n
+        L(k,i) = (L(k,i) - sum(L(k,1:i-1)*conjg(L(i,1:i-1))))/L(i,i)
+      end do
+      x(i) = (x(i) - sum(L(i,1:i-1)*x(1:i-1)))/L(i,i)
+    end do
+    do i = n, 1, -1
+      x(i) = (x(i) - sum(conjg(L(i+1:n,i))*x(i+1:n)))/L(i,i)
+    end do
+    dlog = dlog + matmul(D, x)
+  end subroutine solve
 
 end program test_nnqs
