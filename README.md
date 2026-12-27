@@ -577,7 +577,7 @@ type RestrictedBoltzmannMachine
         procedure, pass(self), public :: ising_energy                          !! Ising local energy
         procedure, pass(self), public :: sample_distribution       !! MCMC routine for sampling p(s)
         procedure, pass(self), public :: reconfiguration_step  !! Direction of the step for a, b, w
-        procedure, pass(self)         :: init                              !! Initialization routine
+        procedure, pass(self), public :: init                              !! Initialization routine
         procedure, pass(self)         :: propagate        !! Routine for updating weights and biases
 end type RestrictedBoltzmannMachine
 ```
@@ -599,9 +599,35 @@ packed positive-definite solver.
 
 Since the blocks are solved separately, blocks that change the
 wave-function in similar ways each correct the same error, and together
-they can step up to about $n$ times too far. In the ordered phase the
-long early steps align the chain, and training then settles. In the
-disordered phase, $|B| \geq |J|$, they make it diverge. There, the program
+they step too far. So it matters which variables the blocks belong to.
+The derivative with respect to $w_{ij}$ is $s_j g_i$, where $g_i$ is the
+one with respect to $b_i^\*$. With $s_j \in \\{0,1\\}$, it is $\frac{1}{2}
+g_i + (s_j - \frac{1}{2}) g_i$, and the first term is the same for all
+$n$ spins. The steps for the weights would then add up to about $n/2$
+times the right one along $g_i$, and they would drive the two spin
+directions apart, although the energy treats them alike.
+
+The program therefore measures each spin from its average over the
+samples and uses the derivatives $(s_j - \langle s_j \rangle) g_i$, which
+have little in common with $g_i$. This doesn't change the network, only
+the variables the step is solved in. They are $w_{ij}$ and $c_i = b_i^\* +
+\sum_j \langle s_j \rangle w_{ij}$, since $\theta_i = b_i^\* + \sum_j w_{ij}
+s_j = c_i + \sum_j w_{ij} (s_j - \langle s_j \rangle)$. The step for
+$b_i^\*$ is the one for $c_i$ less $\sum_j \langle s_j \rangle \delta
+w_{ij}$.
+
+In the ordered phase, a spin has its rarer value in only a few samples,
+often fewer than there are hidden units. They would make up nearly all of
+its block of $S(\alpha)$, and the step would mostly fit noise. So the
+blocks for the weights are approximated as a product of two averages,
+    $$S_{ii'} = v \langle g_i^\* g_{i'} \rangle, \qquad v = \frac{1}{n}
+    \sum_{j=1}^n \langle s_j \rangle (1 - \langle s_j \rangle)$$
+where $v$ is the average variance of the spins. Every sample counts in
+both, and the block is the same for all spins, so it is factorized only
+once per epoch. [K-FAC](https://arxiv.org/abs/1503.05671), a method for
+training neural networks, approximates its matrices in the same way.
+
+The blocks still have small parts in common, so the program also
 shortens $\delta\tau$ whenever the change of $\ln \psi(s)$ in one step,
 $\delta\tau \sum_l O_l(s,\alpha) [S^{-1}(\alpha) F(\alpha)]_l$, would have
 a standard deviation over the samples above $0.05 \sqrt{n}$. With the full
@@ -641,15 +667,10 @@ becomes $g_i e^{\pm w_{ij}} / [1 + g_i (e^{\pm w_{ij}} - 1)]$. It is
 computed afresh from $\theta_i$ after every $n$ steps, so that rounding
 errors don't build up.
 
-The step for the weights uses that $O_{w_{ij}}(s,\alpha) = s_j g_i$.
-For each spin $j$, `reconfiguration_step` gets the $m \times m$ block of
-$S(\alpha)$ by adding up the products $g_i^\* g_{i'}$ of the samples
-with $s_j = 1$, or by subtracting those with $s_j = 0$ from the total if
-they are fewer. In the ordered phase, that leaves few terms. The block
-for the biases $a$ has $n$ rows, but its rank is less than the number of
-samples $N$. If $n > N$, the program solves an equivalent system with $N$
-rows instead. These rearrangements don't change the algorithm, only the
-rounding errors.
+The block for the biases $a$ has $n$ rows, but its rank is less than the
+number of samples $N$. If $n > N$, the program solves an equivalent
+system with $N$ rows instead. Neither this nor the formula for the
+ratios changes the algorithm, only the rounding errors.
 
 The `stochastic_optimization` routine takes advantage of the coarray
 features of Fortran 2008 and, in particular, the collective subroutine
@@ -657,8 +678,7 @@ extensions of Fortran 2018, allowing for many images of the program to
 run concurrently with collective communication. Each image runs its own
 Markov chain, and at the start of every epoch the biases and weights are
 averaged across images, so every image samples the same wave-function
-and the average of their steps acts like one step from all their
-samples together.
+and training follows the average of their steps.
 
 From a main program, we simply need to initialize the random number
 generator, instantiate a `RestrictedBoltzmannMachine`, and call the
@@ -677,8 +697,8 @@ and in `F` for a ferromagnetic one:
 
 * `energies_*.csv` has a row for each epoch, with the energy, its
   statistical error, the variance of the local energy and the imaginary
-  time $\tau$. In the disordered phase the steps vary in length, so the
-  time isn't proportional to the epoch.
+  time $\tau$. The steps vary in length, so the time isn't proportional
+  to the epoch.
 * `correlations_*.csv` has the correlation of every spin with the middle
   one, with sites in rows and epochs in columns.
 * `network_*.npz` has the trained network, as arrays `a`, `b` and `w`
@@ -691,7 +711,11 @@ $0.01$, using a routine adapted from
 [ROOT](https://root.cern.ch/doc/master/TRandom_8cxx_source.html#l00274).
 The biases are set to $a_j = -\frac{1}{2} \sum_i \text{Re}\, w_{ij}$ and
 $b_i^\* = -\frac{1}{2} \sum_j w_{ij}$, so that the initial state favors
-neither spin direction. The random weights matter: hidden units that
+neither spin direction. In the ordered phase, $|B| < |J|$, $\text{arcosh}
+|2J/B|$ is then added to every $a_j$, which gives the best state in which
+every spin is tilted on its own. Otherwise, parts of a long chain can
+order in opposite ways, and the walls between them are slow to go. The
+random weights matter: hidden units that
 start out alike receive nearly the same updates, and training in the
 disordered phase then ends much further from the ground state. There,
 also use about as many hidden units as spins. With only a quarter as
