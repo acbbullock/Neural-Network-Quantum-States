@@ -91,13 +91,13 @@ title_block <- function(title, subtitle, th) {
 }
 
 ## Correlations against distance, from the field sweep ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-## Fields from 0.4 to 0.6 are left out: near the critical point at B = J the network stays too ordered (issue #18).
+## The critical point itself, B = J, is left out: there the network overestimates distant correlations (issue #18).
 n <- 64; J <- 0.5
 corr <- read.csv('./data/field_sweep/correlations.csv')
 middle <- n %/% 2 + 1
 distance <- 1:(n - middle)
 by_distance <- function(v) sapply(distance, function(d) mean(v[c(middle - d, middle + d)]))    ## Mean of the two sides
-shown <- lapply(c(0.3, 0.7, 0.9), function(B) {
+shown <- lapply(c(0.4, 0.6, 0.8), function(B) {
   z <- product_state(n, J, B)$z
   list(B=B, phase=if (B < J) 'ordered' else 'disordered',
        network=by_distance(corr$correlation[abs(corr$B - B) < 1e-9]),
@@ -130,24 +130,16 @@ for (th in themes) {
   dev.off()
 }
 
-## Training curves of the two long chains ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-chains <- list(
-  list(file='./data/energies_A.csv', correlations='./data/correlations_A.csv.gz', n=1024,
-       J=-0.5, B=0.1, label='Antiferromagnet, 1024 spins'),
-  list(file='./data/energies_F.csv', correlations='./data/correlations_F.csv.gz', n=1000,
-       J=0.5,  B=0.1, label='Ferromagnet, 1000 spins')
-)
-for (k in seq_along(chains)) {
-  ch <- chains[[k]]
-  d <- read.csv(ch$file, header=TRUE)
-  ch$e0 <- exact_energy(ch$n, abs(ch$J), abs(ch$B))
-  ch$rel <- (d$Energy - ch$e0)/abs(ch$e0)
-  ch$variance <- d$Variance/ch$n                                         ## Variance of the local energy, per spin
-  corrs <- as.matrix(read.csv(gzfile(ch$correlations)))                              ## Sites in rows, epochs in columns
-  aligned <- if (ch$J < 0) (-1)^(seq_len(ch$n) - (ch$n %/% 2 + 1)) else 1        ## Signs of the perfectly ordered chain
-  ch$order <- colMeans(corrs*aligned)
-  chains[[k]] <- ch
-}
+## Training curves of two chains, one in each phase ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+n <- 128; J <- 0.5
+chains <- lapply(c(0.8, 0.45), function(B) {
+  d <- read.csv(sprintf('./data/training/energies_B%.2f.csv', B))
+  e0 <- exact_energy(n, J, B)
+  list(B=B, label=sprintf('B = %g, %s', B, if (B < J) 'ordered' else 'disordered'),
+       rel=(d$Energy - e0)/abs(e0),
+       product=(product_state(n, J, B)$energy - e0)/abs(e0),
+       variance=d$Variance/n)                                          ## Variance of the local energy, per spin
+})
 
 running_mean <- function(x, k) {                                  ## Centred mean over k values, fewer at the ends
   h <- k %/% 2
@@ -190,29 +182,22 @@ names_of <- sapply(chains, function(ch) ch$label)
 last <- function(field) sapply(chains, function(ch) mean(tail(ch[[field]], 100)))         ## Mean of the last 100 epochs
 
 for (th in themes) {
-  open_figure('training', th, width=8, height=6.6)
-  layout(matrix(1:2, ncol=1), heights=c(1.45, 1))
-  par(cex=1)
-
-  ## Energy
-  par(mar=c(2.2, 5.8, 4.4, 11.5))
-  lo <- 1e-6; hi <- 1
-  plot(NA, xlim=c(1, 1000), ylim=c(lo, hi), log='xy', axes=FALSE, xlab='', ylab='')
+  open_figure('training', th, width=8, height=4.8)
+  par(mar=c(4, 5.8, 4.4, 11.5))
+  lo <- 3e-4; hi <- 0.2
+  plot(NA, xlim=c(1, 1000), ylim=c(lo, hi), log='xy', axes=FALSE, xlab='Training epoch', ylab='')
   mtext('Energy above exact', side=2, line=4.4, cex=0.95, las=0)
   log_axis(2, lo, hi, th); epoch_axis(th)
+  for (k in seq_along(chains)) {                                    ## What a state without correlations can reach
+    y <- chains[[k]]$product; col <- if (k == 1) th$accent else th$grey
+    lines(c(1, 1000), c(y, y), col=col, lwd=1.4, lty=3)
+    text(1000, y*1.12, sprintf('best product state, %s', percent(signif(y, 2))), adj=c(1, 0), cex=0.75, col=th$muted)
+  }
   draw_chains('rel', th, lo)
-  label_chains(10^spread_labels(log10(pmax(last('rel'), lo)), 0.9),
+  label_chains(10^spread_labels(log10(last('rel')), 0.5),
                sprintf('%s\n%s above exact', names_of, percent(signif(last('rel'), 2))), th)
-  title_block('A neural network learns the ground state of a quantum spin chain',
-              'At B = 0.1. Most spins line up within ten epochs, and then the training refines the energy', th)
-
-  ## Order
-  par(mar=c(4, 5.8, 1.2, 11.5))
-  plot(NA, xlim=c(1, 1000), ylim=c(0, 1), log='x', axes=FALSE, xlab='Training epoch', ylab='')
-  mtext('Average order', side=2, line=4.4, cex=0.95, las=0)
-  abline(h=seq(0, 1, 0.25), col=th$grid, lwd=0.8)
-  axis(2, at=seq(0, 1, 0.25), col=NA, col.ticks=th$axis); epoch_axis(th)
-  draw_chains('order', th)
+  title_block('A neural network learns the correlations of a quantum spin chain',
+              'Two chains of 128 spins, J = 0.5. The best product state, dotted, has no correlations', th)
   dev.off()
 }
 
@@ -255,21 +240,21 @@ for (th in themes) {
   dev.off()
 }
 
-## Variance of the energy of the two long chains ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+## Variance of the energy of the same two chains ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 for (th in themes) {
   open_figure('variance', th, width=8, height=4.4)
   par(mar=c(4, 5.8, 4.4, 11.5))
-  lo <- 1e-6; hi <- 1
+  lo <- 5e-4; hi <- 0.5
   plot(NA, xlim=c(1, 1000), ylim=c(lo, hi), log='xy', axes=FALSE, xlab='Training epoch', ylab='')
   mtext('Energy variance per spin', side=2, line=4.4, cex=0.95, las=0)
-  at <- 10^(-6:0)
+  at <- 10^(-3:-1)
   abline(h=at, col=th$grid, lwd=0.8)
   axis(2, at=at, labels=format(at, scientific=FALSE, drop0trailing=TRUE, trim=TRUE), col=NA, col.ticks=th$axis)
   epoch_axis(th)
   draw_chains('variance', th, lo)
-  label_chains(10^spread_labels(log10(last('variance')), 0.7), names_of, th)
+  label_chains(10^spread_labels(log10(last('variance')), 0.3), names_of, th)
   title_block('The variance shows convergence without the exact answer',
-              'It is zero for an exact eigenstate. The same two chains at B = 0.1', th)
+              'It is zero for an exact eigenstate. The same two chains of 128 spins', th)
   dev.off()
 }
 

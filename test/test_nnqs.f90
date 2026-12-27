@@ -22,12 +22,17 @@ program test_nnqs
   call test_prob_ratio()
   call test_ising_energy()
   call test_large_parameters()
+  call test_init(J=-0.5_rk, B=0.8_rk)
+  call test_init(J=-0.5_rk, B=0.3_rk)
+  call test_init(J=0.5_rk,  B=0.0_rk)
   call test_sampler(n=6,  m=5,  num_samples=200000)
   call test_sampler(n=40, m=37, num_samples=500)
   call test_sampler_large_parameters()
-  call test_step(n=12, m=9,  num_samples=100, order=0.5_rk, offset=0.0_rk)
+  call test_step(n=12, m=9,  num_samples=100, order=0.5_rk,  offset=0.0_rk)
+  call test_step(n=30, m=8,  num_samples=100, order=0.8_rk,  offset=-500.0_rk)
   call test_step(n=30, m=8,  num_samples=100, order=0.98_rk, offset=-500.0_rk)
   call test_step(n=70, m=20, num_samples=50,  order=0.98_rk, offset=-500.0_rk)
+  call test_step_symmetry()
 
   if ( failures > 0 ) then
     write(output_unit, '(i0,a)') failures, ' check(s) failed.'
@@ -75,7 +80,7 @@ program test_nnqs
   subroutine test_ppsv_complex()
     integer, parameter :: n = 7
     real(rk)    :: re(n,n), im(n,n), xr(n), xi(n), err
-    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n)
+    complex(rk) :: m(n,n), a(n,n), ap((n*(n+1))/2), x_true(n), x(n), columns(n,3), columns_true(n,3)
     integer     :: i, j
 
     call random_number(re); call random_number(im); m = cmplx(re, im, kind=rk)
@@ -88,6 +93,13 @@ program test_nnqs
     call ppsv(AP=ap, x=x, uplo='L')
     err = sqrt(sum(abs(x - x_true)**2)/sum(abs(x_true)**2))
     call check(err < tol, 'ppsv solves a complex Hermitian positive definite system', err)
+
+    columns_true(:,1) = x_true; columns_true(:,2) = (0.0_rk,1.0_rk)*x_true(n:1:-1); columns_true(:,3) = m(:,1)
+    columns = matmul(a, columns_true)
+    do j = 1, n; do i = j, n; ap(packed(i,j,n)) = a(i,j); end do; end do
+    call ppsv(AP=ap, x=columns, uplo='L')
+    err = sqrt(sum(abs(columns - columns_true)**2)/sum(abs(columns_true)**2))
+    call check(err < tol, 'ppsv solves a complex system for several right-hand sides', err)
   end subroutine test_ppsv_complex
 
   subroutine random_machine(n, m, psi, a, b, w)
@@ -201,6 +213,46 @@ program test_nnqs
     call check(ok, 'large parameters give finite amplitudes, ratios and local energies', err)
   end subroutine test_large_parameters
 
+  subroutine test_init(J, B)
+    !! The exact energy of the initial state, over all configurations of a short chain. In the disordered phase every spin
+    !! points along the field, so the energy is -|B| for each spin. In the ordered phase each spin has the average
+    !! -M in the best product state, M^2 = 1 - (B/2J)^2, which gives -|J| M^2 for each pair and -|B| sqrt(1 - M^2) for each
+    !! spin. The small random weights change the energy a little.
+    real(rk), intent(in) :: J, B
+    integer,  parameter  :: n = 10, m = 6
+    type(RestrictedBoltzmannMachine) :: psi
+    real(dp)    :: p, norm, energy, average, expected, M2
+    integer(ik) :: s(n), s_flip(n)
+    integer     :: stat, c, k
+    real(rk)    :: err
+    character(len=1000) :: errmsg
+    character(len=40)   :: label
+
+    psi = RestrictedBoltzmannMachine(v_units=n, h_units=m)
+    stat = 0
+    call psi%init(ising_params=[J, B], stat=stat, errmsg=errmsg)
+
+    norm = 0.0_dp; energy = 0.0_dp; average = 0.0_dp
+    do c = 0, 2**n-1
+      s = [(int(ibits(c, k-1, 1), kind=ik), k = 1, n)]
+      p = exp(2.0_dp*real(psi%log_amplitude(s), kind=dp))
+      norm = norm + p
+      average = average - p*sum(1.0_dp - 2.0_dp*s)/n
+      energy = energy - p*abs(J)*sum((1.0_dp - 2.0_dp*s(1:n-1))*(1.0_dp - 2.0_dp*s(2:n)))
+      do k = 1, n
+        s_flip = s; s_flip(k) = 1_ik - s_flip(k)
+        energy = energy - p*abs(B)*real(exp(psi%log_amplitude(s_flip) - psi%log_amplitude(s)), kind=dp)
+      end do
+    end do
+
+    M2 = 0.0_dp
+    if ( abs(B) < abs(J) ) M2 = 1.0_dp - (0.5_dp*B/J)**2
+    expected = -abs(J)*(n-1)*M2 - abs(B)*n*sqrt(1.0_dp - M2)
+    err = real(max(abs(energy/norm/expected - 1.0_dp), abs(average/norm - sqrt(M2))), kind=rk)
+    write(label, '(a,f4.1,a,f3.1)') 'J = ', J, ', B = ', B
+    call check(err < 0.02_rk, 'training starts from the right product state, '//trim(label), err)
+  end subroutine test_init
+
   subroutine sample(psi, n, B, samples, e_loc)
     !! Runs the sampler of the training on psi, from a random configuration. As in training, the chain continues over
     !! many calls with 250 samples each.
@@ -298,6 +350,10 @@ program test_nnqs
     !! logarithmic derivative stored. `order` is the probability that s_j = 1. Late in training nearly all spins are
     !! alike and the local energies are large compared with their spread, here through `offset`. The step then depends on
     !! small differences between large numbers, and an error in them is divided by the small shift δ.
+    !!
+    !! The derivatives for w_ij are (s_j - <s_j>) g_i, and the blocks of S for w are v <conjg(g_i) g_i'> for every spin, with
+    !! the average variance v of the spins. Since θ = c + Σ_j (s_j - <s_j>) w_j, the derivatives for b belong to c, and the
+    !! step for b is the one for c less Σ_j <s_j> times the one for w_j.
     integer,  intent(in) :: n, m, num_samples
     real(rk), intent(in) :: order, offset
     type(RestrictedBoltzmannMachine) :: psi
@@ -305,6 +361,8 @@ program test_nnqs
     complex(rk) :: b(m), w(m,n), x_b(m), x_w(m,n), e_loc(num_samples)
     integer(ik) :: samples(num_samples,n)
     complex(dp) :: theta(num_samples,m), O_b(num_samples,m), dE(num_samples), y_a(n), y_b(m), y_w(m,n), dlog(num_samples)
+    complex(dp) :: O_w(num_samples,m), S_w(m,m)
+    real(dp)    :: s(num_samples,n), s_mean(n), v
     integer     :: i, j
     character(len=60) :: label
 
@@ -320,14 +378,21 @@ program test_nnqs
     end do
     O_b = exp(theta)/(1.0_dp + exp(theta))
 
-    dlog = (0.0_dp,0.0_dp)
-    call solve(cmplx(samples, kind=dp), cmplx(dE%re, kind=dp), y_a, dlog)
-    call solve(O_b, dE, y_b, dlog)
-    do j = 1, n
-      call solve(spread(cmplx(samples(:,j), kind=dp), 2, m)*O_b, dE, y_w(:,j), dlog)
-    end do
+    s_mean = sum(real(samples, kind=dp), dim=1)/num_samples
+    s = samples - spread(s_mean, 1, num_samples)
+    v = sum(s**2)/size(s)
 
-    write(label, '(i0,a,i0,a,i0,a)') n, ' x ', m, ', ', num_samples, ' samples'
+    dlog = (0.0_dp,0.0_dp)
+    call solve(covariance(cmplx(s, kind=dp)), cmplx(s, kind=dp), cmplx(dE%re, kind=dp), y_a, dlog)
+    call solve(covariance(O_b), O_b, dE, y_b, dlog)
+    S_w = v*matmul(conjg(transpose(O_b)), O_b)/(num_samples-1)
+    do j = 1, n
+      O_w = spread(s(:,j), 2, m)*O_b
+      call solve(S_w, O_w, dE, y_w(:,j), dlog)
+    end do
+    y_b = y_b - matmul(y_w, s_mean)
+
+    write(label, '(i0,a,i0,a,i0,a,f4.2)') n, ' x ', m, ', ', num_samples, ' samples, average spin ', sum(s_mean)/n
     err = real(sqrt(sum(abs(x_a - y_a)**2)/sum(abs(y_a)**2)), kind=rk)
     call check(err < tol, 'the step for a solves its equation, '//trim(label), err)
     err = real(sqrt(sum(abs(x_b - y_b)**2)/sum(abs(y_b)**2)), kind=rk)
@@ -338,20 +403,53 @@ program test_nnqs
     call check(err < tol, 'the size of the step is the spread of its change of ln ψ, '//trim(label), err)
   end subroutine test_step
 
-  subroutine solve(O, dE, x, dlog)
-    !! Solves (S + δ) x = F by Cholesky factorization, where S and F are the covariances of the columns of O with each
-    !! other and with dE, and adds the change of ln ψ along x, for each sample, to dlog
-    complex(dp), intent(in)    :: O(:,:), dE(:)
+  subroutine test_step_symmetry()
+    !! Which of the two spin directions is called 1 must not matter. With s -> 1 - s, the parameters -a, b + conjg(Σ_j w_j)
+    !! and -w give the same ψ, up to a constant. The step from the flipped samples must then be the flipped step. It isn't if
+    !! the derivatives for w are s_j g_i with s_j as 0 or 1.
+    integer, parameter :: n = 24, m = 8, num_samples = 100
+    type(RestrictedBoltzmannMachine) :: psi, flipped
+    real(rk)    :: a(n), x_a(n), y_a(n), r(num_samples,n), e(num_samples,2), change, change_flipped, err
+    complex(rk) :: b(m), w(m,n), x_b(m), y_b(m), x_w(m,n), y_w(m,n), e_loc(num_samples)
+    integer(ik) :: samples(num_samples,n)
+
+    call random_machine(n, m, psi, a, b, w)
+    flipped = RestrictedBoltzmannMachine(v_units=n, h_units=m, a=-a, b=b+conjg(sum(w, dim=2)), w=-w)
+    call random_number(r); call random_number(e)
+    samples = merge(1_ik, 0_ik, r < 0.8_rk)
+    e_loc = cmplx(e(:,1), e(:,2) - 0.5_rk, kind=rk)
+
+    call psi%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
+    samples = 1_ik - samples
+    call flipped%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=y_a, x_b=y_b, x_w=y_w, &
+                                      change=change_flipped)
+
+    err = max( norm2(x_a + y_a)/norm2(x_a), sqrt(sum(abs(x_w + y_w)**2)/sum(abs(x_w)**2)), &
+               sqrt(sum(abs(x_b + sum(x_w, dim=2) - y_b)**2)/sum(abs(y_b)**2)), abs(change_flipped/change - 1.0_rk) )
+    call check(err < tol, 'the step treats both spin directions alike', err)
+  end subroutine test_step_symmetry
+
+  pure function covariance(O) result(S)
+    !! The covariances of the columns of O with each other
+    complex(dp), intent(in) :: O(:,:)
+    complex(dp) :: S(size(O,2),size(O,2)), D(size(O,1),size(O,2))
+
+    D = O - spread(sum(O, dim=1)/size(O,1), 1, size(O,1))
+    S = matmul(conjg(transpose(D)), D)/(size(O,1)-1)
+  end function covariance
+
+  subroutine solve(S, O, dE, x, dlog)
+    !! Solves (S + δ) x = F by Cholesky factorization, where F holds the covariances of the columns of O with dE, and adds
+    !! the change of ln ψ along x, for each sample, to dlog
+    complex(dp), intent(in)    :: S(:,:), O(:,:), dE(:)
     complex(dp), intent(out)   :: x(:)
     complex(dp), intent(inout) :: dlog(:)
     complex(dp) :: D(size(O,1),size(O,2)), L(size(O,2),size(O,2))
     integer     :: i, k, n
 
     n = size(O,2)
-    do i = 1, n
-      D(:,i) = O(:,i) - sum(O(:,i))/size(O,1)
-    end do
-    L = matmul(conjg(transpose(D)), D)/(size(O,1)-1)
+    D = O - spread(sum(O, dim=1)/size(O,1), 1, size(O,1))
+    L = S
     x = matmul(conjg(transpose(D)), dE)/(size(O,1)-1)
     do i = 1, n
       L(i,i) = L(i,i) + 1e-3_rk                                                      !! The shift δ of the program

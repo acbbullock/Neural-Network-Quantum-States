@@ -1,5 +1,41 @@
 # Changelog
 
+## [Unreleased]
+
+Training is now stable for the longer disordered chains, and more accurate near the critical point
+([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)). With as many hidden units as spins and
+1000 epochs on four images, eight of eight runs with 128 spins at $B = 1.6J$ end 0.25% above the exact energy. For 64
+spins and $B$ from $J$ to $1.2J$, the energy ends 0.3% to 0.4% too high instead of 1% to 1.5%. The energy no longer jumps
+in any of the chains tested.
+
+### Fixed
+
+- The step for the weights corrected the same error once for every spin, because it took their derivatives with spins of
+  0 or 1. It went much too far and treated the two spin directions differently. Now each spin is measured from its average.
+- In the ordered phase, the step for a spin's weights was determined by the few samples in which the spin has its rarer
+  value. The blocks of $S$ for the weights are now a product of two averages over all samples.
+
+### Changed
+
+- For $|B| < |J|$, training starts from the best state in which every spin is tilted on its own. Before, the starting
+  state had no preferred direction at any field.
+- The time step is limited at every field, not only for $|B| \geq |J|$.
+- Training is faster, because the blocks for the weights are the same for every spin and need only one factorization. With
+  ifx and four images, 1024 spins with 64 hidden units take 51 seconds instead of 127, and 128 spins with 128 hidden units
+  take 22 seconds instead of 172.
+- `init` is public and takes `ising_params`.
+- The data and figures are regenerated. The training curve and the variance now show two chains of 128 spins, one in each
+  phase, and the energy of the best product state. The long chains at $B = 0.2J$ shown before now start where they used to
+  end, because the best product state is as good as the trained network there.
+- In the disordered phase, training on one image with few hidden units no longer stays close to the best product state. For
+  64 spins with 16 hidden units at $B = 1.6J$, the energy ends 2.9% to 3.1% above the exact one instead of 5.9% to 6.9%.
+
+### Known issues
+
+- Close to the critical point, longer chains are stable but less accurate. At $B = J$, 256 spins with 256 hidden units
+  end 1.1% above the exact energy after 1000 epochs. At $B = 0.9J$, 1024 spins with 64 hidden units also end 1.1% above
+  it, hardly better than the best product state.
+
 ## [2.2.0] - 2026-12-25
 
 Training is 7 to 52 times faster, depending on the compiler and the chain, and as accurate as before. The README's
