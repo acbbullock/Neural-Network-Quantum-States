@@ -31,7 +31,7 @@ module nnqs
       procedure, pass(self), public :: prob_ratio                           !! Probability ratio |ψ(s_2)/ψ(s_1)|^2
       procedure, pass(self), public :: ising_energy                                          !! Ising local energy
       procedure, pass(self), public :: sample_distribution                      !! MCMC routine for sampling |ψ|^2
-      procedure, pass(self)         :: init                                              !! Initialization routine
+      procedure, pass(self), public :: init                                              !! Initialization routine
       procedure, pass(self), public :: reconfiguration_step          !! Direction of the step for weights and biases
       procedure, pass(self)         :: propagate                        !! Routine for updating weights and biases
   end type RestrictedBoltzmannMachine
@@ -132,7 +132,7 @@ module nnqs
     num_samples = 256                                                            !! Set number of samples to produce
     stat = 0                                                                                !! Initialize error stat
 
-    call self%init(stat=stat, errmsg=errmsg)                                         !! Initialize Boltzmann machine
+    call self%init(ising_params=ising_params, stat=stat, errmsg=errmsg)              !! Initialize Boltzmann machine
 
     !! Allocate work arrays across all images:
     allocate(start_sample(n), samples(num_samples,n), source=0_ik, stat=stat, errmsg=errmsg)
@@ -207,7 +207,7 @@ module nnqs
       call sum_images(acc); acc = acc/image_count()                              !! Average accuracy across images
       if ( epoch == max_epochs ) exit learning                                                     !! Exit condition
 
-      call self%propagate(ising_params=ising_params, e_loc=e_loc, samples=samples, dtau=dtau)   !! Update parameters
+      call self%propagate(e_loc=e_loc, samples=samples, dtau=dtau)                              !! Update parameters
       call sum_images(dtau); tau = tau + dtau/image_count()          !! Images average their steps, so also their times
     end do learning
 
@@ -239,15 +239,21 @@ module nnqs
     end if
   end subroutine stochastic_optimization
 
-  impure recursive subroutine init(self, stat, errmsg)
+  impure recursive subroutine init(self, ising_params, stat, errmsg)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for initialization
+    !!
+    !! In the disordered phase, |B| >= |J|, the initial state favors neither spin direction. In the ordered phase, it is
+    !! the best state in which every spin is tilted on its own, with nearly all spins at 1. From a state without a
+    !! preferred direction, parts of a long chain can order in opposite ways, and the walls between them are slow to go.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
+    real(rk), contiguous, dimension(:), intent(in) :: ising_params                               !! Ising parameters
     integer,             intent(inout) :: stat                                                         !! Error stat
     character(len=1000), intent(inout) :: errmsg                                                    !! Error message
 
-    integer :: n, m, i, j                                                                 !! Size and loop variables
+    integer  :: n, m, i, j                                                                !! Size and loop variables
+    real(rk) :: tilt                                               !! Field over twice the coupling, |B|/(2|J|)
 
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
@@ -275,8 +281,7 @@ module nnqs
     allocate(self%w(m,n), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
-    !! Random weights set the hidden units apart. If they start alike, they get nearly the same steps, and training in
-    !! the disordered phase ends much further from the ground state.
+    !! Random weights set the hidden units apart. Units that start exactly alike always get the same step and stay alike.
     do j = 1, n
       do i = 1, m
         self%w(i,j) = cmplx( gauss(mu=0.0_rk, sig=0.01_rk), gauss(mu=0.0_rk, sig=0.01_rk), kind=rk )
@@ -284,9 +289,17 @@ module nnqs
     end do
 
     !! These biases center each s_j about 1/2: up to a constant, ln ψ(s) = Σ_i ln cosh(Σ_j w_ij (s_j - 1/2)/2) plus a
-    !! phase, so the initial state favors neither spin direction.
+    !! phase, which favors neither spin direction.
     self%a(:) = -0.5_rk*sum(self%w%re, dim=1)
     self%b(:) = -0.5_rk*conjg(sum(self%w, dim=2))
+
+    !! Spins that each have the average <σ_j> = -M contribute -J M^2 for each pair and -B sqrt(1 - M^2) for each spin to
+    !! the energy. In a long chain it is lowest at M^2 = 1 - (B/2J)^2. The amplitudes for s_j = 1 and 0 then have the
+    !! ratio exp(a_j) = sqrt((1 + M)/(1 - M)), so a_j = artanh(M) = arcosh(2J/B). It is kept finite for B = 0.
+    if ( abs(ising_params(2)) < abs(ising_params(1)) ) then
+      tilt = max(0.5_rk*abs(ising_params(2)/ising_params(1)), 1e-3_rk)
+      self%a(:) = self%a + acosh(1.0_rk/tilt)
+    end if
 
     self%initialized = .true.
   end subroutine init
@@ -505,22 +518,21 @@ module nnqs
     energy = e_coupling + e_transverse              !! Local energy is sum of coupling and transverse field energies
   end subroutine ising_energy
 
-  pure recursive subroutine propagate(self, ising_params, e_loc, samples, dtau)
+  pure recursive subroutine propagate(self, e_loc, samples, dtau)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for updating parameters according to stochastic optimization update rule
     !!
     !! Each parameter block takes the step -δτ S^{-1} F of stochastic reconfiguration. ψ depends on conjg(b), so
     !! F_b is the derivative of the energy with respect to b and the step for b is conjugated.
     !!
-    !! The blocks are solved separately, so where their parameters change ψ in similar ways, each block corrects the
-    !! same error, and the combined step can be up to about n times too long. In the ordered phase that is harmless: the
-    !! long early steps align the chain, and the shift δ holds the steps back once the spins hardly fluctuate. In the
-    !! disordered phase, |B| >= |J|, it makes training diverge, so there the time step is shortened whenever ln ψ would
-    !! change by more than max_change, as the standard deviation over the samples. That is δτ sqrt(x^† S x) with the
-    !! full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change per spin.
+    !! The blocks are solved separately, so where their derivatives have parts in common, each block corrects the same
+    !! error and the combined step is too long. reconfiguration_step chooses variables in which they have little in
+    !! common, but without a limit, a disordered chain of 256 spins still diverges. So the time step is shortened whenever
+    !! ln ψ would change by more than max_change, as the standard deviation over the samples. That is δτ sqrt(x^† S x)
+    !! with the full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change
+    !! per spin.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
-    real(rk),    contiguous, dimension(:),   intent(in)  :: ising_params                         !! Ising parameters
     complex(rk), contiguous, dimension(:),   intent(in)  :: e_loc                                  !! Local energies
     integer(ik), contiguous, dimension(:,:), intent(in)  :: samples                                !! Network inputs
     real(rk),                                intent(out) :: dtau                         !! Time step that was taken
@@ -531,14 +543,13 @@ module nnqs
     real(rk) :: max_change, change                                         !! Limit and size of the change of ln ψ
 
     allocate(x_a(self%v_units), x_b(self%h_units), x_w(self%h_units,self%v_units))
+
     call self%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
 
     dtau = 0.01_rk                                                                               !! Longest time step
     max_change = 0.05_rk*sqrt(real(self%v_units, kind=rk))                      !! Largest change of ln ψ in one step
 
-    if ( abs(ising_params(2)) >= abs(ising_params(1)) ) then                                   !! Disordered phase
-      if ( dtau*change > max_change ) dtau = max_change/change                                 !! Shorten a long step
-    end if
+    if ( dtau*change > max_change ) dtau = max_change/change                                   !! Shorten a long step
 
     self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
     self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
@@ -549,6 +560,21 @@ module nnqs
     !---------------------------------------------------------------------------------------------------------------
     !! The direction x = S^{-1} F of stochastic reconfiguration for each parameter block, from the samples and their
     !! local energies
+    !!
+    !! The derivative of ln ψ with respect to w_ij is s_j g_i, where g_i is the one with respect to conjg(b_i). With s_j
+    !! as 0 or 1, that is g_i/2 + (s_j - 1/2) g_i, so the blocks for all n spins would contain the same g_i/2. Their steps
+    !! would add up to about n/2 times the right one along g_i, and they would treat the two spin directions differently.
+    !! Disordered chains of more than 64 spins then become unstable.
+    !!
+    !! So each spin is measured from its average <s_j>, and the derivatives are (s_j - <s_j>) g_i, which hardly overlap with
+    !! g_i. That is a change of variables: with c = conjg(b) + Σ_j <s_j> w_j, θ = conjg(b) + ws = c + Σ_j (s_j - <s_j>) w_j.
+    !! The blocks solve for the steps of c and w, and the step for b then follows from both.
+    !!
+    !! If most spins are alike, the few samples with the rarer value of s_j make up nearly all of the block of S for spin j,
+    !! and they can be fewer than the hidden units. A step from such a block mostly fits noise, and long chains become
+    !! unstable near the critical point. So the blocks are taken as S_j = v <conjg(g_i) g_i'>, where v is the average
+    !! variance of the spins. All samples count in it, and it is the same for every spin. K-FAC, a method for training
+    !! neural networks (Martens and Grosse, arXiv:1503.05671), splits its matrices into two factors in the same way.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(in) :: self                                       !! Boltzmann machine
     complex(rk), contiguous, dimension(:),   intent(in)  :: e_loc                                  !! Local energies
@@ -565,18 +591,16 @@ module nnqs
     real(rk),    allocatable, dimension(:,:)   :: G_a                                          !! Full matrix for a
     complex(rk), allocatable, dimension(:)     :: F_a                          !! Forces for a, of the complex energies
     complex(rk), allocatable, dimension(:)     :: F_b, S_b                               !! Forces, SR matrix for b
-    complex(rk), allocatable, dimension(:,:)   :: S_w                                   !! Packed SR matrices for w
-    complex(rk), allocatable, dimension(:,:)   :: O_k, V        !! O_b as columns, their sums weighted with each spin
-    complex(rk), allocatable, dimension(:,:)   :: P                      !! Products of the O_b, for each sample k
-    complex(rk), allocatable, dimension(:)     :: P_sum                                           !! Their sums over k
+    complex(rk), allocatable, dimension(:)     :: S_w                       !! Packed SR matrix for w, for all spins
+    complex(rk), allocatable, dimension(:,:)   :: O_k                                    !! O_b with samples as columns
     real(rk),    allocatable, dimension(:)     :: mean_a                                            !! Averages of O_a
     complex(rk), allocatable, dimension(:)     :: mean_b                                            !! Averages of O_b
     complex(rk), allocatable, dimension(:)     :: dE                                     !! Centered local energies
     complex(rk), allocatable, dimension(:)     :: log_change     !! Change of ln ψ(s^k) per unit time for each sample
 
     real(rk) :: covar_norm, delta                                                   !! Normalization, regularization
-    integer(ik) :: rare                                                 !! The value a spin has in fewer samples
-    integer  :: n, m, num_samples, ups, i, ii, j, k, ind             !! Sizes, samples with s_j = 1, loop variables
+    real(rk) :: v                                                                       !! Average variance of the spins
+    integer  :: n, m, num_samples, i, ii, j, ind                                            !! Sizes, loop variables
 
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
@@ -587,7 +611,7 @@ module nnqs
     delta   = 1e-3_rk                                                                !! Set regularization parameter
 
     allocate(O_a(num_samples,n), O_b(num_samples,m), log_change(num_samples), F_b(m), S_b((m*(m+1))/2))
-    allocate(mean_a(n), mean_b(m), P((m*(m+1))/2,num_samples), P_sum((m*(m+1))/2), S_w((m*(m+1))/2,n))
+    allocate(mean_a(n), mean_b(m), S_w((m*(m+1))/2))
 
     !! Center the local energies. They are large compared with their spread, so the first pass leaves a rounding error of
     !! the average, which would add to the forces. The second pass removes it.
@@ -602,7 +626,7 @@ module nnqs
       O_b(:,i) = sigmoid(conjg(self%b(i)) + O_b(:,i))   !! O_b(k,i) = 𝜕/𝜕b_i ln ψ(s^k) = exp(θ_i^k)/(1 + exp(θ_i^k))
     end do
 
-    !! 𝜕/𝜕w_ij ln ψ(s^k) = s_j^k exp(θ_i^k)/(1 + exp(θ_i^k)) = s_j^k O_b(k,i), so these derivatives are not stored.
+    !! 𝜕/𝜕w_ij ln ψ(s^k) = (s_j^k - <s_j>) O_b(k,i) at constant c, so these derivatives are not stored.
 
     do concurrent (j = 1:n) shared(O_a, mean_a)
       mean_a(j) = sum(O_a(:,j))/num_samples
@@ -650,7 +674,17 @@ module nnqs
     do concurrent (ii = 1:m, i = 1:m, i >= ii) shared(S_b, O_b) local(ind)
       ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + (i-ii) + 1                                      !! Packed index mapping
       S_b(ind) = sum(conjg(O_b(:,i))*O_b(:,ii))*covar_norm                                           !! Covariance
-      if (i == ii) S_b(ind) = S_b(ind)%re + delta                               !! Add regularization to diagonals
+    end do
+
+    v = sum(mean_a*(1.0_rk - mean_a))/n                              !! s_j is 0 or 1, so its variance is <s_j>(1 - <s_j>)
+
+    do concurrent (ii = 1:m, i = 1:m, i >= ii) shared(S_b, S_w, mean_b, v) local(ind)
+      ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + (i-ii) + 1
+      S_w(ind) = v*( S_b(ind) + conjg(mean_b(i))*mean_b(ii)*num_samples*covar_norm )             !! v <conjg(g_i) g_ii>
+      if (i == ii) then                                                         !! Add regularization to diagonals
+        S_b(ind) = S_b(ind)%re + delta
+        S_w(ind) = S_w(ind)%re + delta
+      end if
     end do
 
     x_b(:) = F_b
@@ -658,56 +692,23 @@ module nnqs
     !! End Solve for b ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     !! Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    !! The derivatives s_j O_b are products of two variables that hardly fluctuate late in training. Their covariances are
-    !! small differences between large sums, and δ would amplify the rounding errors. So the sums are written with the
-    !! centered O_a and O_b and the averages: s_j O_b = (O_a + mean_a)(O_b + mean_b).
+    !! The forces are covariances of (s_j - <s_j>) O_b with the local energies. O_b hardly fluctuates late in training, so
+    !! they are written with the centered O_b and its average, which keeps the rounding errors small.
     O_k = transpose(O_b)
-    V = matmul(O_k, O_a)                                                     !! Σ_k s_j^k O_b(k,i) for the centered O_b
-
-    x_w(:,:) = matmul(conjg(O_k)*spread(dE, dim=1, ncopies=m), O_a)*covar_norm           !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
     F_a = matmul(dE, O_a)*covar_norm
-    do concurrent (j = 1:n) shared(x_w, F_a, F_b, mean_a, mean_b)
-      x_w(:,j) = x_w(:,j) + conjg(mean_b)*F_a(j) + F_b*mean_a(j)
+    x_w(:,:) = matmul(conjg(O_k)*spread(dE, dim=1, ncopies=m), O_a)*covar_norm           !! F(i,j) = ⟨Δ∂_{w_{ij}}^† ΔH⟩
+    do concurrent (j = 1:n) shared(x_w, F_a, mean_b)
+      x_w(:,j) = x_w(:,j) + conjg(mean_b)*F_a(j)
     end do
 
-    !! Since s_j is 0 or 1, S for spin j sums the products conjg(O_b(k,i))*O_b(k,ii) over the samples k with s_j^k = 1.
-    !! It is enough to add up the samples with the rarer value, which are few when the spins are ordered.
-    do concurrent (k = 1:num_samples, ii = 1:m) shared(P, O_k) local(ind)
-      ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + 1                             !! Packed index of the diagonal element ii
-      P(ind:ind+m-ii,k) = conjg(O_k(ii:m,k))*O_k(ii,k)
-    end do
-
-    P_sum(:) = (0.0_rk,0.0_rk)
-    do k = 1, num_samples
-      P_sum(:) = P_sum + P(:,k)
-    end do
-
-    do concurrent (j = 1:n) shared(S_w, P, P_sum, V, mean_b, samples) local(ups, rare, k, ii, ind)
-      ups = count(samples(:,j) == 1_ik)
-      rare = merge(1_ik, 0_ik, 2*ups <= num_samples)
-
-      S_w(:,j) = (0.0_rk,0.0_rk)
-      do k = 1, num_samples
-        if ( samples(k,j) == rare ) S_w(:,j) = S_w(:,j) + P(:,k)
-      end do
-      if ( rare == 0_ik ) S_w(:,j) = P_sum - S_w(:,j)
-
-      do ii = 1, m
-        ind = m*(ii-1) - ((ii-2)*(ii-1))/2 + 1                           !! Packed index of the diagonal element ii
-        S_w(ind:ind+m-ii,j) = ( S_w(ind:ind+m-ii,j) - conjg(V(ii:m,j))*V(ii,j)/num_samples + &         !! Covariance
-                                ( conjg(mean_b(ii:m))*V(ii,j) + conjg(V(ii:m,j) + ups*mean_b(ii:m))*mean_b(ii) )* &
-                                real(num_samples-ups, kind=rk)/num_samples )*covar_norm
-        S_w(ind,j) = S_w(ind,j)%re + delta                                      !! Add regularization to diagonals
-      end do
-    end do
-
-    do j = 1, n
-      call ppsv(AP=S_w(:,j), x=x_w(:,j), uplo='L')                         !! Stochastic reconfiguration x = S^{-1}F
-    end do
+    call ppsv(AP=S_w, x=x_w, uplo='L')                 !! Stochastic reconfiguration x = S^{-1}F, for all spins at once
     !! End Solve for w ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+    !! The blocks above give the steps for c = conjg(b) + Σ_j <s_j> w_j and for w, and x_b becomes the step for b:
+    x_b(:) = x_b - matmul(x_w, mean_a)
+
     !! Size of the step ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    !! With s_j O_b as above, up to a constant that centering removes:
+    !! The change of ln ψ along x_a, x_b and x_w, up to a constant that centering removes, with s_j = O_a + <s_j>:
     log_change(:) = sum((O_k + spread(mean_b, dim=2, ncopies=num_samples))*matmul(x_w, transpose(O_a)), dim=1)
     log_change(:) = log_change - sum(log_change)/num_samples
     log_change(:) = log_change + matmul(O_a, x_a) + matmul(O_b, x_b + matmul(x_w, mean_a))

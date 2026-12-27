@@ -16,19 +16,18 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy and average order during training: most spins line up within ten epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy while training two chains: both networks start near the energy of the best product state and end far below it, 0.25% and 0.10% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
-Figure 1: Training the network on two chains in a weak transverse field
-$B = 0.1$: 1024 spins with $J = -0.5$ and 1000 spins with $J = 0.5$,
-each with 64 hidden units and 256 samples per epoch on each of four
-images. The chain maps to free fermions, so its exact ground-state
-energy is known, and both networks end within 0.003% of it, after about
-400 epochs. The lower panel shows the average order, which is the
-correlation of each spin with the middle one, averaged over the chain
-and counted as positive where the two are aligned as in the ground
-state. Most spins line up within ten epochs, and the rest of the
-training refines the energy. [Results](#results) has more figures.
+Figure 1: Training the network on two chains of 128 spins with $J =
+0.5$, one in each phase, with 128 hidden units and 256 samples per epoch
+on each of four images. The chain maps to free fermions, so its exact
+ground-state energy is known. The dotted lines are the best product
+state, in which every spin is tilted on its own. At $B = 0.8$ the network
+ends 0.25% above the exact energy, where the product state is 6.9% above
+it. At $B = 0.45$, just below the critical point $B = J$, training starts
+from the product state, 1.2% above, and ends 0.10% above.
+[Results](#results) has more figures.
 
 ## Quick start
 
@@ -577,7 +576,7 @@ type RestrictedBoltzmannMachine
         procedure, pass(self), public :: ising_energy                          !! Ising local energy
         procedure, pass(self), public :: sample_distribution       !! MCMC routine for sampling p(s)
         procedure, pass(self), public :: reconfiguration_step  !! Direction of the step for a, b, w
-        procedure, pass(self)         :: init                              !! Initialization routine
+        procedure, pass(self), public :: init                              !! Initialization routine
         procedure, pass(self)         :: propagate        !! Routine for updating weights and biases
 end type RestrictedBoltzmannMachine
 ```
@@ -599,9 +598,35 @@ packed positive-definite solver.
 
 Since the blocks are solved separately, blocks that change the
 wave-function in similar ways each correct the same error, and together
-they can step up to about $n$ times too far. In the ordered phase the
-long early steps align the chain, and training then settles. In the
-disordered phase, $|B| \geq |J|$, they make it diverge. There, the program
+they step too far. So it matters which variables the blocks belong to.
+The derivative with respect to $w_{ij}$ is $s_j g_i$, where $g_i$ is the
+one with respect to $b_i^\*$. With $s_j \in \\{0,1\\}$, it is $\frac{1}{2}
+g_i + (s_j - \frac{1}{2}) g_i$, and the first term is the same for all
+$n$ spins. The steps for the weights would then add up to about $n/2$
+times the right one along $g_i$, and they would drive the two spin
+directions apart, although the energy treats them alike.
+
+The program therefore measures each spin from its average over the
+samples and uses the derivatives $(s_j - \langle s_j \rangle) g_i$, which
+have little in common with $g_i$. This doesn't change the network, only
+the variables the step is solved in. They are $w_{ij}$ and $c_i = b_i^\* +
+\sum_j \langle s_j \rangle w_{ij}$, since $\theta_i = b_i^\* + \sum_j w_{ij}
+s_j = c_i + \sum_j w_{ij} (s_j - \langle s_j \rangle)$. The step for
+$b_i^\*$ is the one for $c_i$ less $\sum_j \langle s_j \rangle \delta
+w_{ij}$.
+
+In the ordered phase, a spin has its rarer value in only a few samples,
+often fewer than there are hidden units. They would make up nearly all of
+its block of $S(\alpha)$, and the step would mostly fit noise. So the
+blocks for the weights are approximated as a product of two averages,
+    $$S_{ii'} = v \langle g_i^\* g_{i'} \rangle, \qquad v = \frac{1}{n}
+    \sum_{j=1}^n \langle s_j \rangle (1 - \langle s_j \rangle)$$
+where $v$ is the average variance of the spins. Every sample counts in
+both, and the block is the same for all spins, so it is factorized only
+once per epoch. [K-FAC](https://arxiv.org/abs/1503.05671), a method for
+training neural networks, approximates its matrices in the same way.
+
+The blocks still have small parts in common, so the program also
 shortens $\delta\tau$ whenever the change of $\ln \psi(s)$ in one step,
 $\delta\tau \sum_l O_l(s,\alpha) [S^{-1}(\alpha) F(\alpha)]_l$, would have
 a standard deviation over the samples above $0.05 \sqrt{n}$. With the full
@@ -641,15 +666,10 @@ becomes $g_i e^{\pm w_{ij}} / [1 + g_i (e^{\pm w_{ij}} - 1)]$. It is
 computed afresh from $\theta_i$ after every $n$ steps, so that rounding
 errors don't build up.
 
-The step for the weights uses that $O_{w_{ij}}(s,\alpha) = s_j g_i$.
-For each spin $j$, `reconfiguration_step` gets the $m \times m$ block of
-$S(\alpha)$ by adding up the products $g_i^\* g_{i'}$ of the samples
-with $s_j = 1$, or by subtracting those with $s_j = 0$ from the total if
-they are fewer. In the ordered phase, that leaves few terms. The block
-for the biases $a$ has $n$ rows, but its rank is less than the number of
-samples $N$. If $n > N$, the program solves an equivalent system with $N$
-rows instead. These rearrangements don't change the algorithm, only the
-rounding errors.
+The block for the biases $a$ has $n$ rows, but its rank is less than the
+number of samples $N$. If $n > N$, the program solves an equivalent
+system with $N$ rows instead. Neither this nor the formula for the
+ratios changes the algorithm, only the rounding errors.
 
 The `stochastic_optimization` routine takes advantage of the coarray
 features of Fortran 2008 and, in particular, the collective subroutine
@@ -657,8 +677,7 @@ extensions of Fortran 2018, allowing for many images of the program to
 run concurrently with collective communication. Each image runs its own
 Markov chain, and at the start of every epoch the biases and weights are
 averaged across images, so every image samples the same wave-function
-and the average of their steps acts like one step from all their
-samples together.
+and training follows the average of their steps.
 
 From a main program, we simply need to initialize the random number
 generator, instantiate a `RestrictedBoltzmannMachine`, and call the
@@ -677,8 +696,8 @@ and in `F` for a ferromagnetic one:
 
 * `energies_*.csv` has a row for each epoch, with the energy, its
   statistical error, the variance of the local energy and the imaginary
-  time $\tau$. In the disordered phase the steps vary in length, so the
-  time isn't proportional to the epoch.
+  time $\tau$. The steps vary in length, so the time isn't proportional
+  to the epoch.
 * `correlations_*.csv` has the correlation of every spin with the middle
   one, with sites in rows and epochs in columns.
 * `network_*.npz` has the trained network, as arrays `a`, `b` and `w`
@@ -691,17 +710,29 @@ $0.01$, using a routine adapted from
 [ROOT](https://root.cern.ch/doc/master/TRandom_8cxx_source.html#l00274).
 The biases are set to $a_j = -\frac{1}{2} \sum_i \text{Re}\, w_{ij}$ and
 $b_i^\* = -\frac{1}{2} \sum_j w_{ij}$, so that the initial state favors
-neither spin direction. The random weights matter: hidden units that
-start out alike receive nearly the same updates, and training in the
-disordered phase then ends much further from the ground state. There,
-also use about as many hidden units as spins. With only a quarter as
-many, the energy stays close to that of the best product state, in which
-every spin is tilted on its own.
+neither spin direction. In the ordered phase, $|B| < |J|$, $\text{arcosh}
+|2J/B|$ is then added to every $a_j$, which gives the best product state,
+in which every spin is tilted on its own. Otherwise, parts of a long
+chain can order in opposite ways, and the walls between them are slow to
+go. The random weights set the hidden units apart, since units that start
+out exactly alike would always receive the same updates.
+
+In the disordered phase, use about as many hidden units as spins. For 64
+spins with $J = 0.5$ and $B = 0.8$, the energy ends 0.15% above the exact
+one with 64 hidden units, and 2.7% above it with 16.
 
 ## Results
 
 The figures here, like Figure 1, compare the network with exact results.
 `Rscript data_visualization.R` draws them from the files in `data`.
+
+Deep in the ordered phase, much longer chains are easy. By default the
+program trains an antiferromagnetic chain of 1024 spins with 64 hidden
+units, $J = -0.5$ and $B = 0.1$. That takes 51 seconds on four images with
+ifx, and the energy ends 0.003% above the exact one. But so does the best
+product state, from which training starts. A small error at a weak field
+therefore doesn't show that the network has learned any correlations, and
+the figures use stronger fields.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/correlations_dark.svg">
@@ -714,8 +745,9 @@ at its own field $B$. In the disordered phase the correlations die out
 over a few sites, and the network follows them. In the product state,
 the best state in which every spin is tilted on its own, they stay
 almost constant up to the ends of the chain.
-Fields from 0.4 to 0.6 are not shown. Near the critical point $B = J$,
-the network still overestimates the correlations of distant spins
+Not shown is the critical point, $B = J$. There the network still
+overestimates the correlations of distant spins, which are 0.43 on
+average at 16 or more sites from the middle, against 0.18 exactly
 ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
 
 <picture>
@@ -726,22 +758,21 @@ the network still overestimates the correlations of distant spins
 Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
 and $B = 0.8$, from a network with 12 hidden units and from the exact
 ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
-normalized states is 99.7%, and the configurations that hold 95% of the
-exact probability come out within 20% of it. The largest error among the
-likely ones is for one of the two fully aligned configurations, whose
-probability is 38% too low. The program doesn't impose the symmetry that
-makes the two equal.
+normalized states is 99.9%, and the configurations that hold 95% of the
+exact probability come out within 23% of it, nine in ten of them within
+8%. The two likeliest are the fully aligned ones, and both come out 10%
+too low. The program doesn't impose the symmetry that makes the two equal.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/variance_dark.svg">
-  <img alt="Variance of the energy per spin during training: it falls by about four orders of magnitude and levels off with the energy" src="data/variance_light.svg">
+  <img alt="Variance of the energy per spin during training: it falls by factors of about 24 and 7 and levels off with the energy" src="data/variance_light.svg">
 </picture>
 
 Figure 4: Variance of the local energy, divided by the number of spins,
 while training the two chains of Figure 1. The local energy of an exact
 eigenstate is the same for every configuration, so its variance is zero.
-Here it falls by four orders of magnitude and levels off at the same
-epochs as the error in Figure 1. The variance needs no exact solution, so
+Here it falls by factors of about 24 and 7 and levels off at about the
+same epochs as the error in Figure 1. The variance needs no exact solution, so
 it can also show when training has converged in models that have none. It
 shows only that the state is close to an eigenstate, not which one.
 
@@ -794,8 +825,9 @@ Here, `n` is the number of images to run, which generally should equal
 the number of CPU cores available. LLVM flang can build only the
 single-image program, because it doesn't yet ship a coarray runtime.
 
-The program trains the chain of Figure 1 by default, and any other
-chain with `fpm run -- spins hidden_units J B`. It writes its energies
+The program trains the chain of 1024 spins described in
+[Results](#results) by default, and any other chain with `fpm run --
+spins hidden_units J B`. It writes its energies
 and correlations to `./data`, which must exist. `data/generate.sh`
 regenerates the data, and `Rscript data_visualization.R` redraws the
 figures with base R alone.

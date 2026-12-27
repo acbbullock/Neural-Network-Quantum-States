@@ -4,7 +4,7 @@ program main
   !!
   !!  Usage: main [spins hidden_units J B]
   !!
-  !!  With no arguments it trains the chain of the README's figures: 1024 spins, 64 hidden units, J = -0.5 and B = 0.1.
+  !!  With no arguments it trains an antiferromagnetic chain: 1024 spins, 64 hidden units, J = -0.5 and B = 0.1.
   !!  The energies and correlations are written to ./data, which must exist.
   !-------------------------------------------------------------------------------------------------------------------
   use, intrinsic :: iso_fortran_env, only: rk=>real32
