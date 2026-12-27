@@ -207,7 +207,7 @@ module nnqs
       call sum_images(acc); acc = acc/image_count()                              !! Average accuracy across images
       if ( epoch == max_epochs ) exit learning                                                     !! Exit condition
 
-      call self%propagate(ising_params=ising_params, e_loc=e_loc, samples=samples, dtau=dtau)   !! Update parameters
+      call self%propagate(e_loc=e_loc, samples=samples, dtau=dtau)                              !! Update parameters
       call sum_images(dtau); tau = tau + dtau/image_count()          !! Images average their steps, so also their times
     end do learning
 
@@ -519,22 +519,21 @@ module nnqs
     energy = e_coupling + e_transverse              !! Local energy is sum of coupling and transverse field energies
   end subroutine ising_energy
 
-  pure recursive subroutine propagate(self, ising_params, e_loc, samples, dtau)
+  pure recursive subroutine propagate(self, e_loc, samples, dtau)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for updating parameters according to stochastic optimization update rule
     !!
     !! Each parameter block takes the step -δτ S^{-1} F of stochastic reconfiguration. ψ depends on conjg(b), so
     !! F_b is the derivative of the energy with respect to b and the step for b is conjugated.
     !!
-    !! The blocks are solved separately, so where their parameters change ψ in similar ways, each block corrects the
-    !! same error, and the combined step can be up to about n times too long. In the ordered phase that is harmless: the
-    !! long early steps align the chain, and the shift δ holds the steps back once the spins hardly fluctuate. In the
-    !! disordered phase, |B| >= |J|, it makes training diverge, so there the time step is shortened whenever ln ψ would
-    !! change by more than max_change, as the standard deviation over the samples. That is δτ sqrt(x^† S x) with the
-    !! full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change per spin.
+    !! The blocks are solved separately, so where their derivatives have parts in common, each block corrects the same
+    !! error and the combined step is too long. reconfiguration_step chooses variables in which they have little in
+    !! common, but without a limit, a disordered chain of 256 spins still diverges. So the time step is shortened whenever
+    !! ln ψ would change by more than max_change, as the standard deviation over the samples. That is δτ sqrt(x^† S x)
+    !! with the full S, the distance between the states before and after the step. It grows as sqrt(n) for a given change
+    !! per spin.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
-    real(rk),    contiguous, dimension(:),   intent(in)  :: ising_params                         !! Ising parameters
     complex(rk), contiguous, dimension(:),   intent(in)  :: e_loc                                  !! Local energies
     integer(ik), contiguous, dimension(:,:), intent(in)  :: samples                                !! Network inputs
     real(rk),                                intent(out) :: dtau                         !! Time step that was taken
@@ -545,14 +544,13 @@ module nnqs
     real(rk) :: max_change, change                                         !! Limit and size of the change of ln ψ
 
     allocate(x_a(self%v_units), x_b(self%h_units), x_w(self%h_units,self%v_units))
+
     call self%reconfiguration_step(e_loc=e_loc, samples=samples, x_a=x_a, x_b=x_b, x_w=x_w, change=change)
 
     dtau = 0.01_rk                                                                               !! Longest time step
     max_change = 0.05_rk*sqrt(real(self%v_units, kind=rk))                      !! Largest change of ln ψ in one step
 
-    if ( abs(ising_params(2)) >= abs(ising_params(1)) ) then                                   !! Disordered phase
-      if ( dtau*change > max_change ) dtau = max_change/change                                 !! Shorten a long step
-    end if
+    if ( dtau*change > max_change ) dtau = max_change/change                                   !! Shorten a long step
 
     self%a(:) = self%a - dtau*x_a                                                           !! Update visible biases
     self%b(:) = self%b - dtau*conjg(x_b)                       !! Update hidden biases; ψ depends on conjg(b), not b
