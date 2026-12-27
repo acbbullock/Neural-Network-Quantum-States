@@ -281,8 +281,7 @@ module nnqs
     allocate(self%w(m,n), source=(0.0_rk,0.0_rk), stat=stat, errmsg=errmsg)
     if (stat /= 0) error stop LF//errmsg                                                         !! Check allocation
 
-    !! Random weights set the hidden units apart. If they start alike, they get nearly the same steps, and training in
-    !! the disordered phase ends much further from the ground state.
+    !! Random weights set the hidden units apart. Units that start exactly alike always get the same step and stay alike.
     do j = 1, n
       do i = 1, m
         self%w(i,j) = cmplx( gauss(mu=0.0_rk, sig=0.01_rk), gauss(mu=0.0_rk, sig=0.01_rk), kind=rk )

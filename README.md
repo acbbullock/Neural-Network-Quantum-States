@@ -712,15 +712,15 @@ $0.01$, using a routine adapted from
 The biases are set to $a_j = -\frac{1}{2} \sum_i \text{Re}\, w_{ij}$ and
 $b_i^\* = -\frac{1}{2} \sum_j w_{ij}$, so that the initial state favors
 neither spin direction. In the ordered phase, $|B| < |J|$, $\text{arcosh}
-|2J/B|$ is then added to every $a_j$, which gives the best state in which
-every spin is tilted on its own. Otherwise, parts of a long chain can
-order in opposite ways, and the walls between them are slow to go. The
-random weights matter: hidden units that
-start out alike receive nearly the same updates, and training in the
-disordered phase then ends much further from the ground state. There,
-also use about as many hidden units as spins. With only a quarter as
-many, the energy stays close to that of the best product state, in which
-every spin is tilted on its own.
+|2J/B|$ is then added to every $a_j$, which gives the best product state,
+in which every spin is tilted on its own. Otherwise, parts of a long
+chain can order in opposite ways, and the walls between them are slow to
+go. The random weights set the hidden units apart, since units that start
+out exactly alike would always receive the same updates.
+
+In the disordered phase, use about as many hidden units as spins. For 64
+spins with $J = 0.5$ and $B = 0.8$, the energy ends 0.15% above the exact
+one with 64 hidden units, and 2.7% above it with 16.
 
 ## Results
 

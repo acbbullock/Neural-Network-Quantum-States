@@ -24,6 +24,8 @@ in any of the chains tested.
   ifx and four images, 1024 spins with 64 hidden units take 51 seconds instead of 127, and 128 spins with 128 hidden units
   take 22 seconds instead of 172.
 - `init` is public and takes `ising_params`.
+- In the disordered phase, training on one image with few hidden units no longer stays close to the best product state. For
+  64 spins with 16 hidden units at $B = 1.6J$, the energy ends 2.9% to 3.1% above the exact one instead of 5.9% to 6.9%.
 
 ### Known issues
 
