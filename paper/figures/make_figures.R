@@ -80,23 +80,36 @@ running_mean <- function(x, k) {
   sapply(seq_along(x), function(i) mean(x[max(1, i - h):min(length(x), i + h)]))
 }
 
+## Two chains of 128 spins, one in each phase ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+n <- 128; J <- 0.5
+cat('\nTraining curves: n = m = 128, J = 0.5, 4 images x 256 samples, final estimates over the last', last, 'epochs\n')
+curves <- lapply(c(0.45, 0.8), function(B) {
+  energy <- read.csv(sprintf('data/training/energies_B%.2f.csv', B))$Energy
+  e0 <- exact_energy(n, J, B)
+  rel <- (energy - e0)/abs(e0); product <- (product_state(n, J, B)$energy - e0)/abs(e0)
+  cat(sprintf(paste0('  B = %.2f: error in percent at epoch 1/100/300 = %.2f/%.2f/%.2f, final = %.3f, best product state = %.2f,\n',
+                     '     first epoch from which the running mean stays under the product state = %d\n'), B, 100*rel[1],
+              100*rel[100], 100*rel[300], 100*mean(tail(rel, last)), 100*product,
+              max(which(running_mean(rel, 21) > product)) + 1))
+  list(B=B, rel=rel, product=product, col=if (B < J) orange else blue)
+})
+
 open_pdf('training.pdf', width=3.4, height=2.5)
 par(mar=c(3.2, 3.6, 0.6, 0.6))
-lo <- 1e-6; hi <- 1
-plot(NA, xlim=c(0, 1000), ylim=c(lo, hi), log='y', axes=FALSE, xlab='Epoch', ylab='')
+lo <- 3e-4; hi <- 0.2
+plot(NA, xlim=c(1, 1000), ylim=c(lo, hi), log='xy', axes=FALSE, xlab='Epoch', ylab='')
 mtext(expression((E - E[0])/abs(E[0])), side=2, line=2.4, las=0)
 log_axis(2, lo, hi)
-axis(1, col=NA, col.ticks=ink)
+axis(1, at=c(1, 10, 100, 1000), col=NA, col.ticks=ink)
 box(col=grey, lwd=0.6)
-for (k in c('F', 'A')) {
-  ch <- chains[[k]]
-  y <- ifelse(ch$rel > lo, ch$rel, NA)
-  lines(seq_along(y), y, col=adjustcolor(ch$col, alpha.f=0.25), lwd=0.5)
-  m <- running_mean(ch$rel, 21); m[1:30] <- ch$rel[1:30]
-  lines(seq_along(m), ifelse(m > lo, m, NA), col=ch$col, lwd=1.4)
+for (curve in curves) {
+  lines(c(1, 1000), rep(curve$product, 2), col=curve$col, lwd=1, lty=2)
+  lines(seq_along(curve$rel), curve$rel, col=adjustcolor(curve$col, alpha.f=0.25), lwd=0.5)
+  m <- running_mean(curve$rel, 21); m[1:30] <- curve$rel[1:30]
+  lines(seq_along(m), m, col=curve$col, lwd=1.4)
 }
-legend('topright', legend=sapply(chains, `[[`, 'label'), col=sapply(chains, `[[`, 'col'), lwd=1.4, bty='n',
-       cex=0.85, bg='white')
+legend('bottomleft', legend=c('B = 0.8, disordered', 'B = 0.45, ordered', 'Product states'), col=c(blue, orange, ink),
+       lwd=c(1.4, 1.4, 1), lty=c(1, 1, 2), bty='n', cex=0.85)
 dev.off()
 
 ## Sweep of the transverse field ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

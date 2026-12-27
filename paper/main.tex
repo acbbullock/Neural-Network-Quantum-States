@@ -42,9 +42,10 @@ wave function. We give a short implementation in standard Fortran 2018 that runs
 transverse-field Ising chain maps onto free fermions, so every result is checked against the exact solution. Deep in
 the ordered phase, chains of 1000 and 1024 spins end within 3 parts in $10^5$ of the exact ground-state energy, but so
 does the best product state, in which every spin is tilted on its own. The disordered phase is the harder test. There
-the product state is 5--7\% too high and a chain of 64 spins ends 0.1--0.5\% too high, while at and just above the
-critical field the error is still 1--1.5\%. An earlier version of our program stayed near the energy of the product
-state, which we noticed only by comparing with it. We also show how five small implementation errors, each easy to
+the product state is 3--7\% too high and a chain of 64 spins ends 0.1--0.4\% too high. Earlier versions of our program
+stayed near the energy of the product state on a single image, which we noticed only by comparing with it. The main
+causes were too few hidden units and a common approximation that solves for each block of parameters on its own, in
+which many blocks corrected the same error. We also show how five small implementation errors, each easy to
 make, spoil the results, and how a variational energy below the exact ground-state energy exposes a broken sampler.
 The code and data are openly available.
 \end{abstract}
@@ -338,17 +339,36 @@ penalizes large steps.
 
 \emph{Cost.} The full $S$ has $N_p^2$ entries, where $N_p = n + m + nm$ is the number of parameters. For $n = 1024$
 and $m = 64$, $N_p = 66\,624$, so $S$ would take tens of gigabytes and a dense solve would cost
-$\mathcal{O}(N_p^3)$ operations. We therefore use a block-diagonal approximation. We keep one block for $a$, one for
-$c$, and one $m\times m$ block for each column $W_{\cdot j}$ of the weights, and drop the correlations between
-blocks. Each block's step is then the exact McLachlan step for that block alone. Because a block-diagonal part of a
-positive-definite matrix is itself positive definite, small enough steps still lower the energy, but the step
-is no longer the projected imaginary-time evolution. It can also be much too long, because every block separately
-corrects the same local-energy fluctuations (Sec.~\ref{sec:implementation}). The exact step is also affordable: when
+$\mathcal{O}(N_p^3)$ operations. We therefore use a block-diagonal approximation: one block for $a$, one for
+$c$, and one $m\times m$ block for each column $W_{\cdot j}$ of the weights, without the correlations between
+blocks.
+
+This approximation depends on the choice of variables. By Eq.~\eqref{eq:logderiv}, $O_{W_{ij}} = s_j O_{c_i} = \frac12
+O_{c_i} + (s_j - \frac12) O_{c_i}$, and the first term is the same for all $n$ spins. Blocks for these variables would
+each correct the same local-energy fluctuations, and their combined step would be up to about $n/2$ times too long along
+$O_{c_i}$. We therefore write $\theta_i(s) = c_i' + \sum_j W_{ij}(s_j - \ev{s_j})$ with $c_i' = c_i + \sum_j \ev{s_j}
+W_{ij}$, and solve for the steps of $c'$ and $W$. The network is the same, but the log derivatives for $W_{ij}$ are now
+$(s_j - \ev{s_j})\,O_{c_i}$, which have little in common with $O_{c_i}$ and with each other. The step of $c_i$ is that
+of $c_i'$ less $\sum_j \ev{s_j}\,\delta W_{ij}$.
+
+The blocks for $W$ need a second approximation. In the ordered phase a spin takes its rarer value in few samples, often
+fewer than $m$. They would dominate its block, and the step would mostly fit noise. We use the same block for every spin,
+a product of two averages to which all samples contribute:
+\begin{equation}
+  S_{ij,\,i'j} \approx v\,\ev{O_{c_i}^* O_{c_{i'}}}, \quad v = \frac1n \sum_{j=1}^n \ev{s_j}\big(1 - \ev{s_j}\big),
+  \label{eq:kfac}
+\end{equation}
+where $v$ is the average variance of the $s_j$. The K-FAC method of machine learning factorizes its matrices in the same
+way.\cite{martens2015} One factorization then serves all $n$ columns of $W$.
+
+Because the approximate $S$ is still positive definite, small enough steps still lower the energy, but the step is no
+longer the projected imaginary-time evolution. The exact step is also affordable: when
 $N_s < N_p$, the identity $(X^\dagger X + \epsilon)^{-1}X^\dagger = X^\dagger(XX^\dagger + \epsilon)^{-1}$ reduces it
 to an $N_s\times N_s$ solve.\cite{chen2024,rende2024} With the real biases $a$, we write every complex parameter as
 two real ones, its real and imaginary parts, whose log derivatives are $O_k$ and $iO_k$. Stacking the real and
 imaginary parts of the $N_s$ samples then gives a real $2N_s\times N_p'$ matrix $X$, with $N_p' = n + 2(m + nm)$ real
-parameters, and the exact step needs only a real $2N_s\times 2N_s$ solve. We compare the two in Sec.~\ref{sec:trap}.
+parameters, and the exact step needs only a real $2N_s\times 2N_s$ solve. Section~\ref{sec:trap} compares it with an
+earlier block-diagonal step.
 
 %======================================================================================================================
 \section{Implementation}
@@ -361,14 +381,15 @@ block (Sec.~S1). Unless stated otherwise, runs use $N_s = 256$ samples on each o
 $\dtau = 0.01$, a diagonal shift $\epsilon = 10^{-3}$ and 1000 epochs, in single precision. The real and imaginary
 parts of the weights start as normal random numbers with mean 0 and standard deviation 0.01, and the biases as $a_j =
 -\frac12\sum_i \Re W_{ij}$ and $c_i = -\frac12\sum_j W_{ij}$, which makes the initial $|\psi_\alpha(s)|$ symmetric under
-flipping all spins.
+flipping all spins. For $|B| < |J|$ we then add $\operatorname{arcosh}|2J/B|$ to every $a_j$, which turns the initial
+state into the best product state of a long chain, Eq.~\eqref{eq:product}. Otherwise parts of a long chain can order in
+opposite ways, and the domain walls between them are slow to disappear.
 
 \paragraph*{Step size.}
-In the disordered phase, the overlong steps of the block-diagonal $S$ can make training diverge. For $|B| \ge |J|$ we
-therefore shorten $\dtau$ whenever a step $x$ would give $\dtau\sqrt{x^\dagger S x} > 0.05\sqrt{n}$, where $S$ is the
-full matrix. The left-hand side is the distance that the state moves (Sec.~\ref{sec:matrices}). It is also the
-standard deviation of the change of $\ln\psi_\alpha(s)$ over the samples, so it can be computed without forming $S$.
-In the ordered phase there is no limit, because the long early steps are what aligns the chain.
+The blocks of $S$ still overlap a little, so their combined step can be too long. We shorten $\dtau$ whenever a step $x$
+would give $\dtau\sqrt{x^\dagger S x} > 0.05\sqrt{n}$, where $S$ is the full matrix. The left-hand side is the distance
+that the state moves (Sec.~\ref{sec:matrices}). It is also the standard deviation of the change of $\ln\psi_\alpha(s)$
+over the samples, so it can be computed without forming $S$.
 
 \paragraph*{Speed and numerical stability.}
 As written, Eq.~\eqref{eq:ratio} takes complex exponentials and logarithms for every hidden unit. The program uses the
@@ -400,18 +421,10 @@ its error is $\sqrt{\sum_p \sigma_p^2}/P$. Without coarrays the same source buil
 
 \subsection{Long chains in the ordered phase}
 
-\begin{figure}[t]
-  \includegraphics[width=\columnwidth]{figures/training.pdf}
-  \caption{Relative error of the variational energy during training at $B = 0.1$, $|J| = 0.5$, with $m = 64$ hidden
-  units and the settings of Sec.~\ref{sec:implementation}. Faint lines show each epoch, and solid lines a running mean
-  over 21 epochs.}
-  \label{fig:training}
-\end{figure}
-
-Figure~\ref{fig:training} shows two runs deep in the ordered phase, $B/|J| = 0.2$: an antiferromagnet of $n = 1024$
-spins ($J = -0.5$) and a ferromagnet of $n = 1000$ spins ($J = 0.5$), both with $m = 64$ hidden units. Thanks to
-Eq.~\eqref{eq:stagger}, the network learns the ferromagnetic ground state in both cases. Both runs fall below 1\%
-error within 60 epochs, once the chain has ordered, and below 0.01\% after about 250 and 300 epochs.
+We begin deep in the ordered phase, at $B/|J| = 0.2$, with an antiferromagnet of $n = 1024$ spins ($J = -0.5$) and a
+ferromagnet of $n = 1000$ spins ($J = 0.5$), both with $m = 64$ hidden units. Thanks to Eq.~\eqref{eq:stagger}, the
+network learns the ferromagnetic ground state in both cases. Training starts from the best product state, and in every
+one of the 1000 epochs the energy is within 0.007\% of $E_0$.
 
 \begin{table}[b]
 \caption{Final energies of the antiferromagnet ($n = 1024$) and the ferromagnet ($n = 1000$) at $B = 0.1$, $|J| =
@@ -422,38 +435,55 @@ number in parentheses is the statistical error in the last digit, from a blockin
 \begin{tabular}{lcccc}
 $n$ & $E$ & $E_0$ & $(E - E_0)/|E_0|$ & $E_{\mathrm{p}}$ \\
 \hline
-1024 & $-516.6297(5)$ & $-516.6430$ & $2.6\times 10^{-5}$ & $-516.6299$ \\
-1000 & $-504.5098(9)$ & $-504.5227$ & $2.5\times 10^{-5}$ & $-504.5099$ \\
+1024 & $-516.6298(6)$ & $-516.6430$ & $2.6\times 10^{-5}$ & $-516.6299$ \\
+1000 & $-504.5091(4)$ & $-504.5227$ & $2.7\times 10^{-5}$ & $-504.5099$ \\
 \end{tabular}
 \end{ruledtabular}
 \end{table}
 
 Table~\ref{tab:long} gives the final energies. We average the energy over the last 128 epochs and estimate its error
 by blocking:\cite{flyvbjerg1989} we repeatedly average neighboring pairs of epochs and watch the standard error of
-the mean. For the antiferromagnet the error stays flat as the blocks grow, which shows that successive epoch energies
-are uncorrelated. For the ferromagnet it rises from 0.0005 for single epochs to 0.0009 for blocks of 32, although only
-four such blocks are left to estimate it from. Table~\ref{tab:long} quotes the largest value for each chain. The
-remaining gap to $E_0$ is more than 10 times the error bar.
+the mean. For both chains the error stays flat as the blocks grow, which shows that successive epoch energies are
+uncorrelated. Table~\ref{tab:long} quotes the largest value for each chain. The remaining gap to $E_0$ is more than 20
+times the error bar.
 
 It is tempting to conclude that the network is accurate to three parts in $10^5$. But the best product state, a
-network without hidden units, has the same energy to within about one error bar. The variance of the local energy says
-the same without reference to $E_0$: $\mathrm{var}(\Eloc)/n \approx 2.4\times10^{-5}$ for both chains, against
+network without hidden units, has the same energy to within two error bars. The variance of the local energy says
+the same without reference to $E_0$: $\mathrm{var}(\Eloc)/n \approx 2.3\times10^{-5}$ and $2.4\times10^{-5}$, against
 $J^2(B/2J)^4 = 2.5\times10^{-5}$ for the product state. At $B/|J| = 0.2$ a very small error therefore does not show
 that the network has learned any correlations.
 
 Error bars deserve care. The per-epoch error printed by the program, $\sqrt{\mathrm{var}(\Eloc)/(PN_s)}$, treats the
-samples as independent. In the last 128 epochs it is about 0.0049, whereas the energies of successive epochs scatter
-with a standard deviation of 0.0056. Samples one sweep apart are thus correlated enough that the true scatter is
-about 15\% larger than the naive error.
+samples as independent. In the last 128 epochs it is about 0.0048, whereas the energies of successive epochs scatter
+with a standard deviation of 0.0061 (antiferromagnet) and 0.0050 (ferromagnet). Samples one sweep apart are thus
+correlated enough that the true scatter is about 15\% larger than the naive error, averaged over the two chains.
 
 The spin correlations $\ev{\sigma^z_c\sigma^z_j}$ with the middle spin $c$, averaged over the same 128 epochs, agree
-with the exact correlations (supplementary material, Sec.~S2) to $4\times10^{-4}$ (ferromagnet) and $8\times10^{-4}$
-(antiferromagnet), averaged over sites. At large distances both approach $m^2 = 0.98985$. The network breaks the
-$\mathbb{Z}_2$ symmetry of the chain and settles into one of the two ordered states, with about 99.74\% of spins down
-in the final samples. For $n \approx 1000$ the symmetric and broken states differ in energy by an exponentially small
-amount. Moreover, $\sigma^z_c\sigma^z_j$ is invariant under the symmetry, so its average is the same in both states.
+with the exact correlations (supplementary material, Sec.~S2) to $6\times10^{-4}$ for both chains, averaged over sites.
+At large distances the exact correlation approaches $m^2 = 0.98985$ and the network's is 0.9904, close to the 0.99 of the
+product state. The network breaks the $\mathbb{Z}_2$ symmetry of the chain: it starts in one of the two ordered states and
+stays there, with 99.7--99.8\% of spins down at the end. For $n \approx 1000$ the symmetric and broken states differ in
+energy by an exponentially small amount. Moreover, $\sigma^z_c\sigma^z_j$ is invariant under the symmetry, so its average
+is the same in both states.
 
-Each run took two minutes on four images of an Intel Xeon w5-3435X.
+Each run took about one minute on four images of an Intel Xeon w5-3435X.
+
+\subsection{Learning correlations}
+\label{sec:learning}
+
+\begin{figure}[t]
+  \includegraphics[width=\columnwidth]{figures/training.pdf}
+  \caption{Relative error of the variational energy while training two chains of $n = 128$ spins with $J = 0.5$ and $m =
+  128$, one in each phase, with the settings of Sec.~\ref{sec:implementation}. Faint lines show each epoch, and solid
+  lines a running mean over 21 epochs. Dashed lines show the best product state, Eq.~\eqref{eq:product}.}
+  \label{fig:training}
+\end{figure}
+
+Stronger fields leave more to learn. Figure~\ref{fig:training} shows two chains of 128 spins with $m = 128$, one in each
+phase. At $B = 0.8$ the best product state is 6.9\% above $E_0$. Training starts 8.9\% above, passes the product state
+after about 20 epochs, and ends 0.25\% above. At $B = 0.45$, just below the critical point, it starts from the product
+state, 1.2\% above $E_0$, stays there for about 100 epochs, and then falls to 0.10\%. In both cases the network ends with
+an error more than ten times smaller than that of the best state without correlations.
 
 \subsection{Across the quantum critical point}
 \label{sec:critical}
@@ -468,33 +498,34 @@ Each run took two minutes on four images of an Intel Xeon w5-3435X.
   \label{fig:sweep}
 \end{figure}
 
-Figure~\ref{fig:sweep} shows what happens as the field increases. We use a smaller chain, $n = 64$ with $m = 64$,
-trained independently at each of 19 fields. Up to $B = 0.2$ the network does no better than the product state, whose
-error is then below 0.05\%. From $B = 0.25$ on it does better, and in the disordered phase much better: at $B = 0.8$ it
-ends 0.2\% above $E_0$, where the product state is 6.9\% above. From $B = 0.65$ to 0.95 its long-range correlation is
-zero to within 0.02, as it should be.
+Figure~\ref{fig:sweep} shows the whole range of fields for a smaller chain, $n = 64$ with $m = 64$, trained independently
+at each of 19 fields. Up to $B = 0.2$ the network does no better than the product state, whose error is then below 0.05\%.
+From $B = 0.25$ on it does better, and in the disordered phase much better: at $B = 0.8$ it ends 0.15\% above $E_0$, where
+the product state is 6.9\% above. From $B = 0.55$ to 0.95 its long-range correlation is within 0.01 of the exact value.
 
-The critical point remains hard. For $B = 0.5$--0.6 the error is 1.0--1.5\% and the network is still too ordered: at
-$B = 0.55$ its long-range correlation is 0.48, whereas the exact value is 0.02. For $B$ from 0.45 to 0.6 the energy also
-jumps up by a few percent from time to time and takes a few epochs to come back. We have not found the cause of
-these jumps.
+The critical point remains the hardest. The error is largest there, 0.3--0.4\% for $B = 0.5$--0.6, and at $B = 0.5$ the
+network is still too ordered, with a long-range correlation of 0.43 where the exact value is 0.18. Longer chains, whose
+correlations reach further, are less accurate near this point: with $n = m = 256$, one run at $B = 0.5$ ended 1.2\% above
+$E_0$, against 1.9\% for the product state.
 
 \subsection{The mean-field trap}
 \label{sec:trap}
 
 \begin{table}[t]
 \caption{What takes the network beyond the product state. Relative error of the energy, in percent, for $n = 64$, $J =
-0.5$ and $B = 0.8$ on one image, averaged over the last 64 epochs, as the range over 3 seeds. The nearly uniform start
-is that of version 2.0.0; everything else is the program of Sec.~\ref{sec:implementation}. The best product state has
-an error of 6.9\%.}
+0.5$ and $B = 0.8$ on one image, averaged over the last 64 epochs, as the range over 3 seeds. ``Old step'' is version 2.2.0
+of the program, whose blocks belong to the original variables $c$ and $W$. ``New step'' is the program of
+Sec.~\ref{sec:implementation}. At this field the two differ in nothing else. The nearly uniform start is that of version
+2.0.0. The best product state has an error of 6.9\%.}
 \label{tab:trap}
 \begin{ruledtabular}
-\begin{tabular}{rcc}
-$m$ & Nearly uniform start & Random start \\
+\begin{tabular}{rcccc}
+ & \multicolumn{2}{c}{Old step} & \multicolumn{2}{c}{New step} \\
+$m$ & Uniform start & Random start & Uniform start & Random start \\
 \hline
-16 & 6.3--6.8 & 6.1--6.7 \\
-32 & 4.3--4.8 & 1.8--3.1 \\
-64 & 0.9--2.3 & 0.41--0.42 \\
+16 & 6.9--7.3 & 5.9--6.9 & 2.9--3.0 & 2.9--3.1 \\
+32 & 3.7--5.0 & 1.9--2.0 & 1.1--1.2 & 1.1--1.2 \\
+64 & 0.8--13 & 0.39--0.40 & 0.25--0.26 & 0.20--0.22 \\
 \end{tabular}
 \end{ruledtabular}
 \end{table}
@@ -507,13 +538,16 @@ $m = 16$ it ended 2--5\% above $E_0$ at every field from $B =
 image, the energies were close to those of the best product state (Table~\ref{tab:fullsr}, last column), which is
 almost exact at $B = 0.1$ and stays ordered up to $B = 2J$.
 
-Two things kept the network there, and Table~\ref{tab:trap} separates them. The first is the number of hidden units.
-With $m = n/4$ the energy stays near that of the product state whichever way the weights start. The second is the
-start itself. Version 2.0.0 started from nearly uniform weights, $W_{ij} \approx 0.01 - 0.005i$, and zero biases.
-Hidden units that start alike receive nearly the same steps, so they are slow to divide the work among themselves.
-With $m = 64$ this start still leaves two to six times the error of the random one after 1000 epochs. This version
-also had no step limit, without which two test runs with $m = 64$ and the nearly uniform start ended 22\% and 43\%
-above $E_0$ after 500 epochs.
+Three things kept the network there, and Table~\ref{tab:trap} separates them. The first is the step. Up to version 2.2.0,
+the blocks of $S$ belonged to the original variables, so all $n$ blocks for $W$ corrected the same error
+(Sec.~\ref{sec:approximations}). Changing only the step more than halves the error for $m = 16$. The old step also became unstable:
+for 128 spins with $m = 128$ at $B = 0.8$ on four images, the energy jumped up by several percent again and again in two
+of four runs, which ended 5\% and 11\% above $E_0$, and the other two ended 0.4\% and 1.8\% above. All nine runs with
+the new step ended 0.25\% above. The second is the number of hidden units.
+With the new step, the error falls from 3\% at $m = n/4$ to 0.2\% at $m = n$. The third is the start. Version 2.0.0
+started from nearly uniform weights, $W_{ij} \approx 0.01 - 0.005i$, and zero biases. Hidden units that start alike receive
+nearly the same steps, so they are slow to divide the work among themselves. With the old step this start left 2 to 33
+times the error of the random one for $m = 64$, but with the new step it makes little difference.
 
 \begin{table}[b]
 \caption{Full $S$ against the block-diagonal $S$ in version 2.0.0 of the program, which starts from nearly uniform
@@ -543,7 +577,9 @@ correlations between the weights attached to different spins just where the corr
 Table~\ref{tab:fullsr} replaces it by the full $S$, still in version 2.0.0. The last column now explains the
 block-diagonal results: each median is within 0.3 percentage points of the product state. For $n = 64$, the full $S$
 gets below the product state at and beyond the critical point, and roughly halves the error at $B = 0.8$ and 0.95.
-Even so, it stops at several percent. For $n = 256$ with the same 256 samples, the full $S$ is \emph{worse} at every
+Even so, it stops at several percent. The new block-diagonal step, which unlike version 2.0.0 is limited in length, ends
+lower at $B = 0.8$ with the same start (Table~\ref{tab:trap}, $m = 16$). This suggests that the trouble was less in the
+correlations that the approximation drops than in the variables it was made in. For $n = 256$ with the same 256 samples, the full $S$ is \emph{worse} at every
 field, even deep in the ordered phase: at $B = 0.1$ it ends 7\% above $E_0$, where the block-diagonal $S$ reaches
 $E_0$ within the noise. We do not know why. One plausible reason is that the full $S$ of the larger network, with 8480
 real parameters, is estimated from only 256 samples, so it has rank at most 510 and is dominated by sampling noise,
@@ -626,9 +662,10 @@ The derivation of Sec.~\ref{sec:sr} makes SR concrete. Each step fits the local-
 log-derivative fluctuations in the least-squares sense, and the energy decreases at the rate $2F^\dagger S^{-1}F$.
 The residual $D_{\min}$ of Eq.~\eqref{eq:residual} measures how well the variational manifold can follow
 imaginary-time evolution. On the transverse-field Ising chain, the method now works on both sides of the critical
-point and is least accurate just above it. The main practical lesson is to compare with the best simple state as well
+point and is least accurate close to it. The main practical lesson is to compare with the best simple state as well
 as with the exact one. An error of $3\times10^{-5}$ looked like success but was no better than mean-field theory, and
-the same comparison at larger fields showed what was wrong. Readers who wish to go further can start with the
+the same comparison at larger fields showed that something was wrong. A second lesson is that approximating $S$ by blocks
+is safe only in variables whose log derivatives overlap little. Readers who wish to go further can start with the
 following problems.
 
 \begin{enumerate}
@@ -658,8 +695,8 @@ The author has no conflicts to disclose.
 The code, the data behind the figures and Table~\ref{tab:long}, and the scripts that regenerate them are archived on
 Zenodo.\codecite\ A second archive\datacite\ has the code, job lists and raw results of the other comparisons: in
 \texttt{experiments/v2}, version 2.0.0 with the switches used for Tables~\ref{tab:fullsr} and \ref{tab:ablation} and
-the sign-gauge comparison of Sec.~\ref{sec:model}, and in \texttt{experiments/mean\_field}, the runs of
-Table~\ref{tab:trap}.
+the sign-gauge comparison of Sec.~\ref{sec:model}. The results behind Table~\ref{tab:trap} and the runs with 128 and 256
+spins quoted in Secs.~\ref{sec:critical} and \ref{sec:trap} are in \texttt{paper/data}, next to the source of this article.
 
 \ifanonymous\else
 \begin{acknowledgments}

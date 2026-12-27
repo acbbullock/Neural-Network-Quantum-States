@@ -37,10 +37,14 @@ The manuscript follows AJP's instructions (https://www.aapt.org/Publications/AJP
 
 ## Still to do before submission
 
-1. Length: AJP asks that a main article normally fit in 6 journal pages. In the `reprint` layout this one is about
-   seven and a half. The comparison with the best product state and the section on the mean-field trap added about half
+1. Length: AJP asks that a main article normally fit in 6 journal pages. In the `reprint` layout this one is a
+   little over eight. The comparison with the best product state and the section on the mean-field trap added about half
    a page. Moved to `supplementary.tex`: the pseudocode, the settings table, the sampling and SR-step details and the
-   exact solution. Also done: references cut to 22, the field-sweep table dropped, Fig. 2 at column width, Table III
+   exact solution. Also done: references cut to 23, the field-sweep table dropped, Fig. 2 at column width, Table III
    at four fields for n = 64, two suggested problems dropped, Secs. I–III tightened. The rest is for the cover letter.
-2. Before submitting: tell AJP about the AI assistance in the cover letter as well (the acknowledgments, hidden while
+2. The citation of the code. The results come from the main branch after version 2.2.0, whose step for the weights is new,
+   but `nnqs_code` in `references.bib` still cites 2.2.0. After the next release, cite its version and DOI. `data/`, which
+   has the results behind Table II and the longer chains, must then be archived too, since it is only on this branch, and
+   the Data availability section must say where.
+3. Before submitting: tell AJP about the AI assistance in the cover letter as well (the acknowledgments, hidden while
    `\anonymoustrue`, already say it), and check AIP Publishing's current AI policy.
