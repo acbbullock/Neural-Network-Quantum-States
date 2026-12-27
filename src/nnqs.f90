@@ -31,7 +31,7 @@ module nnqs
       procedure, pass(self), public :: prob_ratio                           !! Probability ratio |ψ(s_2)/ψ(s_1)|^2
       procedure, pass(self), public :: ising_energy                                          !! Ising local energy
       procedure, pass(self), public :: sample_distribution                      !! MCMC routine for sampling |ψ|^2
-      procedure, pass(self)         :: init                                              !! Initialization routine
+      procedure, pass(self), public :: init                                              !! Initialization routine
       procedure, pass(self), public :: reconfiguration_step          !! Direction of the step for weights and biases
       procedure, pass(self)         :: propagate                        !! Routine for updating weights and biases
   end type RestrictedBoltzmannMachine
@@ -132,7 +132,7 @@ module nnqs
     num_samples = 256                                                            !! Set number of samples to produce
     stat = 0                                                                                !! Initialize error stat
 
-    call self%init(stat=stat, errmsg=errmsg)                                         !! Initialize Boltzmann machine
+    call self%init(ising_params=ising_params, stat=stat, errmsg=errmsg)              !! Initialize Boltzmann machine
 
     !! Allocate work arrays across all images:
     allocate(start_sample(n), samples(num_samples,n), source=0_ik, stat=stat, errmsg=errmsg)
@@ -239,15 +239,21 @@ module nnqs
     end if
   end subroutine stochastic_optimization
 
-  impure recursive subroutine init(self, stat, errmsg)
+  impure recursive subroutine init(self, ising_params, stat, errmsg)
     !---------------------------------------------------------------------------------------------------------------
     !! Procedure for initialization
+    !!
+    !! In the disordered phase, |B| >= |J|, the initial state favors neither spin direction. In the ordered phase, it is
+    !! the best state in which every spin is tilted on its own, with nearly all spins at 1. From a state without a
+    !! preferred direction, parts of a long chain can order in opposite ways, and the walls between them are slow to go.
     !---------------------------------------------------------------------------------------------------------------
     class(RestrictedBoltzmannMachine), intent(inout) :: self                                    !! Boltzmann machine
+    real(rk), contiguous, dimension(:), intent(in) :: ising_params                               !! Ising parameters
     integer,             intent(inout) :: stat                                                         !! Error stat
     character(len=1000), intent(inout) :: errmsg                                                    !! Error message
 
-    integer :: n, m, i, j                                                                 !! Size and loop variables
+    integer  :: n, m, i, j                                                                !! Size and loop variables
+    real(rk) :: tilt                                               !! Field over twice the coupling, |B|/(2|J|)
 
     n = self%v_units                                                                          !! Get number of spins
     m = self%h_units                                                                   !! Get number of hidden units
@@ -284,9 +290,17 @@ module nnqs
     end do
 
     !! These biases center each s_j about 1/2: up to a constant, ln ψ(s) = Σ_i ln cosh(Σ_j w_ij (s_j - 1/2)/2) plus a
-    !! phase, so the initial state favors neither spin direction.
+    !! phase, which favors neither spin direction.
     self%a(:) = -0.5_rk*sum(self%w%re, dim=1)
     self%b(:) = -0.5_rk*conjg(sum(self%w, dim=2))
+
+    !! Spins that each have the average <σ_j> = -M contribute -J M^2 for each pair and -B sqrt(1 - M^2) for each spin to
+    !! the energy. In a long chain it is lowest at M^2 = 1 - (B/2J)^2. The amplitudes for s_j = 1 and 0 then have the
+    !! ratio exp(a_j) = sqrt((1 + M)/(1 - M)), so a_j = artanh(M) = arcosh(2J/B). It is kept finite for B = 0.
+    if ( abs(ising_params(2)) < abs(ising_params(1)) ) then
+      tilt = max(0.5_rk*abs(ising_params(2)/ising_params(1)), 1e-3_rk)
+      self%a(:) = self%a + acosh(1.0_rk/tilt)
+    end if
 
     self%initialized = .true.
   end subroutine init

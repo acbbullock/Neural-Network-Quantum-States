@@ -22,6 +22,9 @@ program test_nnqs
   call test_prob_ratio()
   call test_ising_energy()
   call test_large_parameters()
+  call test_init(J=-0.5_rk, B=0.8_rk)
+  call test_init(J=-0.5_rk, B=0.3_rk)
+  call test_init(J=0.5_rk,  B=0.0_rk)
   call test_sampler(n=6,  m=5,  num_samples=200000)
   call test_sampler(n=40, m=37, num_samples=500)
   call test_sampler_large_parameters()
@@ -209,6 +212,46 @@ program test_nnqs
     ok = (err < tol) .and. ieee_is_finite(p) .and. ieee_is_finite(energy%re) .and. ieee_is_finite(energy%im)
     call check(ok, 'large parameters give finite amplitudes, ratios and local energies', err)
   end subroutine test_large_parameters
+
+  subroutine test_init(J, B)
+    !! The exact energy of the initial state, over all configurations of a short chain. In the disordered phase every spin
+    !! points along the field, so the energy is -|B| for each spin. In the ordered phase each spin has the average
+    !! -M in the best product state, M^2 = 1 - (B/2J)^2, which gives -|J| M^2 for each pair and -|B| sqrt(1 - M^2) for each
+    !! spin. The small random weights change the energy a little.
+    real(rk), intent(in) :: J, B
+    integer,  parameter  :: n = 10, m = 6
+    type(RestrictedBoltzmannMachine) :: psi
+    real(dp)    :: p, norm, energy, average, expected, M2
+    integer(ik) :: s(n), s_flip(n)
+    integer     :: stat, c, k
+    real(rk)    :: err
+    character(len=1000) :: errmsg
+    character(len=40)   :: label
+
+    psi = RestrictedBoltzmannMachine(v_units=n, h_units=m)
+    stat = 0
+    call psi%init(ising_params=[J, B], stat=stat, errmsg=errmsg)
+
+    norm = 0.0_dp; energy = 0.0_dp; average = 0.0_dp
+    do c = 0, 2**n-1
+      s = [(int(ibits(c, k-1, 1), kind=ik), k = 1, n)]
+      p = exp(2.0_dp*real(psi%log_amplitude(s), kind=dp))
+      norm = norm + p
+      average = average - p*sum(1.0_dp - 2.0_dp*s)/n
+      energy = energy - p*abs(J)*sum((1.0_dp - 2.0_dp*s(1:n-1))*(1.0_dp - 2.0_dp*s(2:n)))
+      do k = 1, n
+        s_flip = s; s_flip(k) = 1_ik - s_flip(k)
+        energy = energy - p*abs(B)*real(exp(psi%log_amplitude(s_flip) - psi%log_amplitude(s)), kind=dp)
+      end do
+    end do
+
+    M2 = 0.0_dp
+    if ( abs(B) < abs(J) ) M2 = 1.0_dp - (0.5_dp*B/J)**2
+    expected = -abs(J)*(n-1)*M2 - abs(B)*n*sqrt(1.0_dp - M2)
+    err = real(max(abs(energy/norm/expected - 1.0_dp), abs(average/norm - sqrt(M2))), kind=rk)
+    write(label, '(a,f4.1,a,f3.1)') 'J = ', J, ', B = ', B
+    call check(err < 0.02_rk, 'training starts from the right product state, '//trim(label), err)
+  end subroutine test_init
 
   subroutine sample(psi, n, B, samples, e_loc)
     !! Runs the sampler of the training on psi, from a random configuration. As in training, the chain continues over
