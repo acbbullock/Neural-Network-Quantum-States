@@ -16,19 +16,18 @@ measured against the exact ground-state energy.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/training_dark.svg">
-  <img alt="Error of the energy and average order during training: most spins line up within ten epochs, and both chains end about 0.003% above the exact ground-state energy" src="data/training_light.svg">
+  <img alt="Error of the energy while training two chains: both networks start near the energy of the best product state and end far below it, 0.25% and 0.10% above the exact ground-state energy" src="data/training_light.svg">
 </picture>
 
-Figure 1: Training the network on two chains in a weak transverse field
-$B = 0.1$: 1024 spins with $J = -0.5$ and 1000 spins with $J = 0.5$,
-each with 64 hidden units and 256 samples per epoch on each of four
-images. The chain maps to free fermions, so its exact ground-state
-energy is known, and both networks end within 0.003% of it, after about
-400 epochs. The lower panel shows the average order, which is the
-correlation of each spin with the middle one, averaged over the chain
-and counted as positive where the two are aligned as in the ground
-state. Most spins line up within ten epochs, and the rest of the
-training refines the energy. [Results](#results) has more figures.
+Figure 1: Training the network on two chains of 128 spins with $J =
+0.5$, one in each phase, with 128 hidden units and 256 samples per epoch
+on each of four images. The chain maps to free fermions, so its exact
+ground-state energy is known. The dotted lines are the best product
+state, in which every spin is tilted on its own. At $B = 0.8$ the network
+ends 0.25% above the exact energy, where the product state is 6.9% above
+it. At $B = 0.45$, just below the critical point $B = J$, training starts
+from the product state, 1.2% above, and ends 0.10% above.
+[Results](#results) has more figures.
 
 ## Quick start
 
@@ -727,6 +726,14 @@ one with 64 hidden units, and 2.7% above it with 16.
 The figures here, like Figure 1, compare the network with exact results.
 `Rscript data_visualization.R` draws them from the files in `data`.
 
+Deep in the ordered phase, much longer chains are easy. By default the
+program trains an antiferromagnetic chain of 1024 spins with 64 hidden
+units, $J = -0.5$ and $B = 0.1$. That takes 51 seconds on four images with
+ifx, and the energy ends 0.003% above the exact one. But so does the best
+product state, from which training starts. A small error at a weak field
+therefore doesn't show that the network has learned any correlations, and
+the figures use stronger fields.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/correlations_dark.svg">
   <img alt="Correlation against distance at three fields: the network follows the exact values in the ordered and the disordered phase" src="data/correlations_light.svg">
@@ -738,8 +745,9 @@ at its own field $B$. In the disordered phase the correlations die out
 over a few sites, and the network follows them. In the product state,
 the best state in which every spin is tilted on its own, they stay
 almost constant up to the ends of the chain.
-Fields from 0.4 to 0.6 are not shown. Near the critical point $B = J$,
-the network still overestimates the correlations of distant spins
+Not shown is the critical point, $B = J$. There the network still
+overestimates the correlations of distant spins, which are 0.43 on
+average at 16 or more sites from the middle, against 0.18 exactly
 ([#18](https://github.com/acbbullock/Neural-Network-Quantum-States/issues/18)).
 
 <picture>
@@ -750,22 +758,21 @@ the network still overestimates the correlations of distant spins
 Figure 3: Probability of every configuration of 12 spins with $J = 0.5$
 and $B = 0.8$, from a network with 12 hidden units and from the exact
 ground state. The overlap $|\langle \psi_0, \psi \rangle|^2$ of the two
-normalized states is 99.7%, and the configurations that hold 95% of the
-exact probability come out within 20% of it. The largest error among the
-likely ones is for one of the two fully aligned configurations, whose
-probability is 38% too low. The program doesn't impose the symmetry that
-makes the two equal.
+normalized states is 99.9%, and the configurations that hold 95% of the
+exact probability come out within 23% of it, nine in ten of them within
+8%. The two likeliest are the fully aligned ones, and both come out 10%
+too low. The program doesn't impose the symmetry that makes the two equal.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="data/variance_dark.svg">
-  <img alt="Variance of the energy per spin during training: it falls by about four orders of magnitude and levels off with the energy" src="data/variance_light.svg">
+  <img alt="Variance of the energy per spin during training: it falls by factors of about 24 and 7 and levels off with the energy" src="data/variance_light.svg">
 </picture>
 
 Figure 4: Variance of the local energy, divided by the number of spins,
 while training the two chains of Figure 1. The local energy of an exact
 eigenstate is the same for every configuration, so its variance is zero.
-Here it falls by four orders of magnitude and levels off at the same
-epochs as the error in Figure 1. The variance needs no exact solution, so
+Here it falls by factors of about 24 and 7 and levels off at about the
+same epochs as the error in Figure 1. The variance needs no exact solution, so
 it can also show when training has converged in models that have none. It
 shows only that the state is close to an eigenstate, not which one.
 
@@ -818,8 +825,9 @@ Here, `n` is the number of images to run, which generally should equal
 the number of CPU cores available. LLVM flang can build only the
 single-image program, because it doesn't yet ship a coarray runtime.
 
-The program trains the chain of Figure 1 by default, and any other
-chain with `fpm run -- spins hidden_units J B`. It writes its energies
+The program trains the chain of 1024 spins described in
+[Results](#results) by default, and any other chain with `fpm run --
+spins hidden_units J B`. It writes its energies
 and correlations to `./data`, which must exist. `data/generate.sh`
 regenerates the data, and `Rscript data_visualization.R` redraws the
 figures with base R alone.

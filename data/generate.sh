@@ -7,8 +7,11 @@
 #   fpm build --compiler ifx --flag "-DNNQS_COARRAY -coarray=shared -coarray-num-images=4 -O2 -xHost"
 # JOBS is how many runs of the field sweep go at once (default 4).
 #
-# It trains four things:
-#   - the antiferromagnetic chain of the README (1024 spins, J = -0.5, B = 0.1): energies_A.csv, correlations_A.csv.gz
+# It trains five things:
+#   - the two chains of the README's training curves (128 spins, 128 hidden units, J = 0.5), one in each phase: B = 0.45
+#     and B = 0.8. training/energies_B*.csv
+#   - the program's default, an antiferromagnetic chain (1024 spins, J = -0.5, B = 0.1): energies_A.csv,
+#     correlations_A.csv.gz
 #   - a ferromagnetic chain (1000 spins, J = 0.5, B = 0.1): energies_F.csv, correlations_F.csv.gz
 #   - a sweep of the field B from 0.05 to 0.95 on a ferromagnetic chain of 64 spins with J = 0.5, which crosses the
 #     quantum critical point at B = J: field_sweep/energies_B*.csv, and field_sweep/correlations.csv with each
@@ -18,7 +21,7 @@
 #     configuration: small_chain.npz, the trained network
 # The networks of the long chains, network_A.npz and network_F.npz, are copied here too, but Git ignores them. The logs
 # of the two long chains are collected in optimization_results.log.
-# With JOBS = 4, everything takes about two minutes on 16 cores with ifx 2026.3.
+# With JOBS = 4, everything takes about a minute on 16 cores with ifx 2026.3.
 set -euo pipefail
 
 prog=$(readlink -f "$1")
@@ -37,12 +40,15 @@ run() {
 run "$work/A" &
 run "$work/F" 1000 64 0.5 0.1 &
 run "$work/small" 12 12 0.5 0.8 &
+for B in 0.45 0.80; do run "$work/training/B$B" 128 128 0.5 "$B" & done
 
 fields=$(seq -f '%.2f' 0.05 0.05 0.95)
 export -f run; export prog work
 printf '%s\n' $fields | xargs -P "$jobs" -I{} bash -c 'run "$work/sweep/B{}" 64 64 0.5 {}'
 wait
 
+mkdir -p "$data/training"
+for B in 0.45 0.80; do cp "$work/training/B$B/data/energies_F.csv" "$data/training/energies_B$B.csv"; done
 cp "$work"/A/data/energies_A.csv "$work"/F/data/energies_F.csv "$data"/
 cp "$work"/A/data/network_A.npz "$work"/F/data/network_F.npz "$data"/
 cp "$work"/small/data/network_F.npz "$data"/small_chain.npz
