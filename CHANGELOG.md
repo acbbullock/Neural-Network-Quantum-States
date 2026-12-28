@@ -32,9 +32,12 @@ in any of the chains tested.
 
 ### Known issues
 
-- Close to the critical point, longer chains are stable but less accurate. At $B = J$, 256 spins with 256 hidden units
-  end 1.1% above the exact energy after 1000 epochs. At $B = 0.9J$, 1024 spins with 64 hidden units also end 1.1% above
-  it, hardly better than the best product state.
+- At the critical point, $B = J$, distant spins stay too strongly correlated at all lengths tried, 64 to 256 spins. For
+  64 spins, the correlation far from the middle spin is 0.43, where the exact value is 0.18.
+- Close to the critical point, longer chains need more epochs and more hidden units. At $B = J$, 256 spins with 256 hidden
+  units end 0.8% to 1.1% above the exact energy after 1000 epochs, and 0.4% above it after 4000. At $B = 0.9J$, 1024 spins
+  with 64 hidden units stay at the best product state, 1.1% above the exact energy, even with 4000 epochs. There, 256 spins
+  end 1.1% above it with 16 hidden units and 0.1% above it with 256.
 
 ## [2.2.0] - 2026-12-25
 
