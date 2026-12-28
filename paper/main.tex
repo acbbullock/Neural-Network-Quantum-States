@@ -505,8 +505,10 @@ the product state is 6.9\% above. From $B = 0.55$ to 0.95 its long-range correla
 
 The critical point remains the hardest. The error is largest there, 0.3--0.4\% for $B = 0.5$--0.6, and at $B = 0.5$ the
 network is still too ordered, with a long-range correlation of 0.43 where the exact value is 0.18. Longer chains, whose
-correlations reach further, are less accurate near this point: with $n = m = 256$, one run at $B = 0.5$ ended 1.2\% above
-$E_0$, against 1.9\% for the product state.
+correlations reach further, need more training near this point. With $n = m = 256$ at $B = 0.5$, three runs ended
+0.8--1.2\% above $E_0$ after 1000 epochs, against 1.9\% for the product state, and two of them, continued to 4000 epochs,
+ended 0.37\% and 0.42\% above. Their correlations, however, hardly decay: 64 sites from the middle spin their magnitude is
+still 0.58, where the exact value is 0.18.
 
 \subsection{The mean-field trap}
 \label{sec:trap}
